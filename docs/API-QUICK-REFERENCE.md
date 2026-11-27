@@ -295,3 +295,4 @@ if (response.status === 401) {
 - **[Complete Frontend Guide](FRONTEND-GUIDE.md)** - Detailed implementation examples
 - **[Environment Setup](environment-setup.md)** - Development configuration
 - **[Detailed API Docs](frontend-api-guide.md)** - Full endpoint documentation
+- **[Category & Room Decoupling](CATEGORY-ROOM-DECOUPLING.md)** - Migration guide: what changed from the old location-gated browse system
