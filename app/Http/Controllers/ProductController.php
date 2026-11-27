@@ -7,7 +7,9 @@ use App\Events\ProductStatusChanged;
 use App\Http\Controllers\ImageController;
 use App\Http\Controllers\ImprovedController;
 use App\Models\Product;
+use App\Models\Attribute;
 use App\Models\Category;
+use App\Models\Location;
 use App\Models\Subcategory;
 use App\Models\Image;
 use App\Services\ProductService;
@@ -46,89 +48,98 @@ class ProductController extends ImprovedController
             'trendingProducts',
             'featuredProducts',
             'byCategory',
-            'search'
+            'search',
         ]);
-        $this->productService = $productService;
-        $this->fileService = $fileService;
-        $this->imageController = $imageController;
+        $this->productService   = $productService;
+        $this->fileService      = $fileService;
+        $this->imageController  = $imageController;
         $this->attributeService = $attributeService;
-        $this->imageService = $imageService;
+        $this->imageService     = $imageService;
     }
 
+    // ===== PUBLIC PRODUCT LISTING =====
+
     /**
-     * Product discovery with required search or subcategory filtering
-     * Entry points: keyword search OR subcategory selection
+     * Unified product listing.
+     * All filters are independent and optional — no forced sequence.
+     * Supports: category_id, location_id (single or array), subcategory_id (single or array),
+     *           search, min_price, max_price, is_featured, seller_id, attributes, sort_*, stock_status.
      */
     public function index(Request $request)
     {
         try {
-            // Validation rules - removed redundant category_id and location_id
             $rules = [
-                'per_page' => 'sometimes|integer|min:1|max:100',
-                'search' => 'sometimes|string|max:255',
-                'keyword' => 'sometimes|string|max:255', // Backward compatibility
-                'location_id' => 'sometimes|integer|exists:locations,id',
-                'min_price' => 'sometimes|numeric|min:0',
-                'max_price' => 'sometimes|numeric|min:0',
-                'is_featured' => 'sometimes|boolean',
-                'seller_id' => 'sometimes|integer|exists:users,id',
-                'sort_by' => 'sometimes|in:name,price,created_at,updated_at,relevance',
+                'per_page'       => 'sometimes|integer|min:1|max:100',
+                'search'         => 'sometimes|string|max:255',
+                'keyword'        => 'sometimes|string|max:255',
+                'category_id'    => 'sometimes|integer|exists:categories,id',
+                'min_price'      => 'sometimes|numeric|min:0',
+                'max_price'      => 'sometimes|numeric|min:0',
+                'is_featured'    => 'sometimes|boolean',
+                'seller_id'      => 'sometimes|integer|exists:users,id',
+                'sort_by'        => 'sometimes|in:name,price,created_at,updated_at,relevance',
                 'sort_direction' => 'sometimes|in:asc,desc',
-                'stock_status' => 'sometimes|in:in_stock,out_of_stock',
-                'attributes' => 'sometimes|array'
+                'stock_status'   => 'sometimes|in:in_stock,out_of_stock',
+                'attributes'     => 'sometimes|array',
             ];
 
+            // subcategory_id — single or array
             if ($request->has('subcategory_id')) {
                 if (is_array($request->input('subcategory_id'))) {
-                    $rules['subcategory_id'] = 'array';
+                    $rules['subcategory_id']   = 'array';
                     $rules['subcategory_id.*'] = 'integer|exists:subcategories,id';
                 } else {
                     $rules['subcategory_id'] = 'integer|exists:subcategories,id';
                 }
             }
 
-            $validator = Validator::make($request->all(), $rules);
+            // location_id — single or array
+            if ($request->has('location_id')) {
+                if (is_array($request->input('location_id'))) {
+                    $rules['location_id']   = 'array';
+                    $rules['location_id.*'] = 'integer|exists:locations,id';
+                } else {
+                    $rules['location_id'] = 'integer|exists:locations,id';
+                }
+            }
 
+            $validator = Validator::make($request->all(), $rules);
             if ($validator->fails()) {
                 return $this->respondWithError($validator->errors(), 422);
             }
 
-            // Accept either 'search' or 'keyword', prefer 'search'
             $searchTerm = $request->filled('search') ? $request->input('search') : $request->input('keyword');
-            $hasSearch = $searchTerm && !empty(trim($searchTerm));
-            $hasSubcategory = $request->filled('subcategory_id') && !empty($request->input('subcategory_id'));
+            $hasSearch  = $searchTerm && !empty(trim($searchTerm));
 
             $perPage = $request->input('per_page', 15);
             $filters = $request->only([
-                'subcategory_id',
-                'location_id',
+                'subcategory_id', 'category_id', 'location_id',
                 'min_price', 'max_price',
                 'is_featured', 'seller_id',
-                'sort_by', 'sort_direction', 'stock_status', 'attributes'
+                'sort_by', 'sort_direction', 'stock_status', 'attributes',
             ]);
+
             if ($hasSearch) {
-                $filters['search'] = $searchTerm;
+                $filters['search']  = $searchTerm;
                 $filters['keyword'] = $searchTerm;
             }
 
-            // Force only active products for public listing
             $filters['status'] = 'active';
 
-            // Get products with targeted filtering
-            $result = $this->productService->getTargetedProductListing($filters, $perPage);
-            $products = $result['products'];
+            $result      = $this->productService->getTargetedProductListing($filters, $perPage);
+            $products    = $result['products'];
             $filtersMeta = $result['filters'];
 
             return $this->respondWithSuccess('Products retrieved successfully', 200, [
-                'products' => ProductListResource::collection($products->items()),
+                'products'   => ProductListResource::collection($products->items()),
                 'pagination' => [
-                    'current_page' => $products->currentPage(),
-                    'last_page' => $products->lastPage(),
-                    'per_page' => $products->perPage(),
-                    'total' => $products->total(),
-                    'has_more_pages' => $products->hasMorePages(),
+                    'current_page'  => $products->currentPage(),
+                    'last_page'     => $products->lastPage(),
+                    'per_page'      => $products->perPage(),
+                    'total'         => $products->total(),
+                    'has_more_pages'=> $products->hasMorePages(),
                 ],
-                'filters' => $filtersMeta
+                'filters' => $filtersMeta,
             ]);
         } catch (\Exception $e) {
             Log::error('Error retrieving products', ['error' => $e->getMessage()]);
@@ -146,21 +157,20 @@ class ProductController extends ImprovedController
                 'category',
                 'subcategory',
                 'images',
+                'locations',
                 'attributeValues.attribute',
-                'user' => function($query) {
+                'user' => function ($query) {
                     $query->select('id');
-                    $query->with(['seller' => function($query) {
-                        $query->select('id', 'user_id', 'business_name');
-                    }]);
-                }
+                    $query->with(['seller' => fn($q) => $q->select('id', 'user_id', 'business_name')]);
+                },
             ]);
 
             return $this->respondWithSuccess('Product retrieved successfully', 200, new ProductResource($product));
         } catch (\Exception $e) {
             Log::error('Error retrieving product', [
-                'error' => $e->getMessage(),
+                'error'      => $e->getMessage(),
                 'product_id' => $product->id,
-                'trace' => $e->getTraceAsString()
+                'trace'      => $e->getTraceAsString(),
             ]);
             return $this->respondWithError('Error retrieving product', 500);
         }
@@ -177,13 +187,12 @@ class ProductController extends ImprovedController
                     'category',
                     'subcategory',
                     'images',
+                    'locations',
                     'attributeValues.attribute',
-                    'user' => function($query) {
+                    'user' => function ($query) {
                         $query->select('id');
-                        $query->with(['seller' => function($query) {
-                            $query->select('id', 'user_id', 'business_name');
-                        }]);
-                    }
+                        $query->with(['seller' => fn($q) => $q->select('id', 'user_id', 'business_name')]);
+                    },
                 ])->first();
 
             if (!$product) {
@@ -192,10 +201,10 @@ class ProductController extends ImprovedController
 
             return $this->respondWithSuccess('Product retrieved successfully', 200, new ProductResource($product));
         } catch (\Exception $e) {
-            \Log::error('Error retrieving product by slug', [
+            Log::error('Error retrieving product by slug', [
                 'error' => $e->getMessage(),
-                'slug' => $slug,
-                'trace' => $e->getTraceAsString()
+                'slug'  => $slug,
+                'trace' => $e->getTraceAsString(),
             ]);
             return $this->respondWithError('Error retrieving product', 500);
         }
@@ -212,127 +221,129 @@ class ProductController extends ImprovedController
             }
 
             $result = $this->productService->deleteProduct($product);
-
             if ($result) {
                 return $this->respondWithSuccess('Product deleted successfully', 200);
-            } else {
-                return $this->respondWithError('Failed to delete product', 500);
             }
+            return $this->respondWithError('Failed to delete product', 500);
         } catch (\Exception $e) {
             Log::error('Error deleting product', ['error' => $e->getMessage()]);
             return $this->respondWithError('Error deleting product: ' . $e->getMessage(), 500);
         }
     }
 
-    // ===== STEP-BY-STEP PRODUCT CREATION METHODS =====
+    // ===== STEP-BY-STEP PRODUCT CREATION =====
 
-    /**
-     * Generate a unique slug for the product
-     * Appends a number if the slug already exists
-     * @param string $name
-     * @return string
-     */
-    private function generateUniqueSlug($name)
+    private function generateUniqueSlug(string $name): string
     {
         $baseSlug = \Illuminate\Support\Str::slug($name);
-        $slug = $baseSlug;
-        $i = 2;
-        // Check for global uniqueness
-        while (\App\Models\Product::where('slug', $slug)->exists()) {
-            $slug = $baseSlug . '-' . $i;
-            $i++;
+        $slug     = $baseSlug;
+        $i        = 2;
+        while (Product::where('slug', $slug)->exists()) {
+            $slug = $baseSlug . '-' . $i++;
         }
         return $slug;
     }
 
     /**
-     * Step 1: Create basic product information (including inventory)
+     * Step 1: Create basic product information.
+     * Accepts location_ids[] (optional, array of room IDs) instead of location_id.
      */
     public function createBasicInfo(Request $request)
     {
-        \DB::beginTransaction();
+        DB::beginTransaction();
         try {
             $validator = Validator::make($request->all(), [
-                'name' => 'required|string|max:255',
-                'description' => 'required|string',
-                'price' => 'required|numeric|min:0',
-                'subcategory_id' => 'required|exists:subcategories,id',
-                'location_id' => 'nullable|exists:locations,id',
-                'status' => 'sometimes|in:draft,active,inactive',
-                'manage_stock' => 'required|boolean',
-                'stock_quantity' => 'required_if:manage_stock,true|integer|min:0',
-                'images' => 'sometimes|array',
-                'images.*' => 'image|mimes:jpeg,png,jpg,gif|max:2048',
-                // Discount fields
-                'discount_type' => 'nullable|in:percent,fixed',
-                'discount_value' => 'nullable|numeric|min:0',
-                'discount_start' => 'nullable|date',
-                'discount_end' => 'nullable|date|after_or_equal:discount_start',
+                'name'            => 'required|string|max:255',
+                'description'     => 'required|string',
+                'price'           => 'required|numeric|min:0',
+                'subcategory_id'  => 'required|exists:subcategories,id',
+                'location_ids'    => 'nullable|array',
+                'location_ids.*'  => 'integer|exists:locations,id',
+                'status'          => 'sometimes|in:draft,active,inactive',
+                'manage_stock'    => 'required|boolean',
+                'stock_quantity'  => 'required_if:manage_stock,true|integer|min:0',
+                'images'          => 'sometimes|array',
+                'images.*'        => 'image|mimes:jpeg,png,jpg,gif|max:2048',
+                'discount_type'   => 'nullable|in:percent,fixed',
+                'discount_value'  => 'nullable|numeric|min:0',
+                'discount_start'  => 'nullable|date',
+                'discount_end'    => 'nullable|date|after_or_equal:discount_start',
             ]);
 
             if ($validator->fails()) {
-                \DB::rollBack();
+                DB::rollBack();
                 return $this->respondWithError($validator->errors(), 422);
             }
 
-            $data = $validator->validated();
+            $data            = $validator->validated();
+            $locationIds     = $data['location_ids'] ?? [];
+            unset($data['location_ids']); // not a products column
+
             $data['user_id'] = auth()->id();
-            $data['status'] = $data['status'] ?? 'draft';
-            $data['slug'] = $this->generateUniqueSlug($data['name']);
+            $data['status']  = $data['status'] ?? 'draft';
+            $data['slug']    = $this->generateUniqueSlug($data['name']);
+
             if (!$data['manage_stock']) {
                 $data['stock_quantity'] = 0;
             }
-            // Discount validation
+
             if (isset($data['discount_type'])) {
                 if (!isset($data['discount_value'])) {
-                    \DB::rollBack();
+                    DB::rollBack();
                     return $this->respondWithError('Discount value is required when discount type is set.', 422);
                 }
                 if ($data['discount_type'] === 'percent' && ($data['discount_value'] < 0 || $data['discount_value'] > 100)) {
-                    \DB::rollBack();
+                    DB::rollBack();
                     return $this->respondWithError('Percent discount must be between 0 and 100.', 422);
                 }
                 if ($data['discount_type'] === 'fixed' && isset($data['price']) && $data['discount_value'] > $data['price']) {
-                    \DB::rollBack();
+                    DB::rollBack();
                     return $this->respondWithError('Fixed discount cannot exceed the product price.', 422);
                 }
             }
+
             $product = Product::create($data);
             $product->syncAttributesFromSubcategory();
+
+            // Sync room tags
+            if (!empty($locationIds)) {
+                $product->locations()->sync($locationIds);
+            }
+
             $isFirstProduct = Product::where('user_id', auth()->id())->count() === 1;
             event(new ProductCreated($product, $isFirstProduct));
 
-            // Handle image upload
             if ($request->hasFile('images')) {
                 foreach ($request->file('images') as $imageFile) {
-                    $directory = 'products/' . $product->id;
-                    $path = $this->fileService->uploadFile($imageFile, $directory);
+                    $path = $this->fileService->uploadFile($imageFile, 'products/' . $product->id);
                     if ($path) {
                         $product->images()->create(['path' => $path]);
                     }
                 }
             }
 
-            \DB::commit();
+            DB::commit();
+
             return $this->respondWithSuccess(
                 'Basic product information and inventory saved successfully',
                 201,
-                new ProductResource($product->load(['category', 'subcategory', 'location', 'images', 'attributeValues']))
+                new ProductResource($product->load(['category', 'subcategory', 'locations', 'images', 'attributeValues']))
             );
         } catch (\Illuminate\Database\QueryException $e) {
-            \DB::rollBack();
+            DB::rollBack();
             if ($e->getCode() === '23000' && str_contains($e->getMessage(), 'products_slug_unique')) {
                 return $this->respondWithError('You already have a product with a similar name. Please choose a different name.', 422);
             }
             return $this->respondWithError('Failed to create basic product info: ' . $e->getMessage(), 500);
         } catch (\Exception $e) {
-            \DB::rollBack();
+            DB::rollBack();
             return $this->respondWithError('Failed to create basic product info: ' . $e->getMessage(), 500);
         }
     }
 
     /**
-     * Update basic product information (including inventory)
+     * Update basic product information.
+     * Accepts location_ids[] (optional); passing an empty array clears all room tags.
      */
     public function updateBasicInfo(Request $request, Product $product)
     {
@@ -340,29 +351,34 @@ class ProductController extends ImprovedController
             if ($product->user_id !== auth()->id() && !auth()->user()->hasRole('admin')) {
                 return $this->respondWithError('Unauthorized', 403);
             }
+
             $validator = Validator::make($request->all(), [
-                'name' => 'sometimes|string|max:255',
-                'description' => 'sometimes|string',
-                'price' => 'sometimes|numeric|min:0',
-                'subcategory_id' => 'sometimes|exists:subcategories,id',
-                'location_id' => 'nullable|exists:locations,id',
-                'manage_stock' => 'sometimes|boolean',
-                'stock_quantity' => 'sometimes|integer|min:0',
-                'images' => 'sometimes|array',
-                'images.*' => 'image|mimes:jpeg,png,jpg,gif|max:2048',
-                'delete_image_ids' => 'sometimes|array',
-                'delete_image_ids.*' => 'integer|exists:images,id',
-                // Discount fields
-                'discount_type' => 'nullable|in:percent,fixed',
-                'discount_value' => 'nullable|numeric|min:0',
-                'discount_start' => 'nullable|date',
-                'discount_end' => 'nullable|date|after_or_equal:discount_start',
+                'name'              => 'sometimes|string|max:255',
+                'description'       => 'sometimes|string',
+                'price'             => 'sometimes|numeric|min:0',
+                'subcategory_id'    => 'sometimes|exists:subcategories,id',
+                'location_ids'      => 'sometimes|nullable|array',
+                'location_ids.*'    => 'integer|exists:locations,id',
+                'manage_stock'      => 'sometimes|boolean',
+                'stock_quantity'    => 'sometimes|integer|min:0',
+                'images'            => 'sometimes|array',
+                'images.*'          => 'image|mimes:jpeg,png,jpg,gif|max:2048',
+                'delete_image_ids'  => 'sometimes|array',
+                'delete_image_ids.*'=> 'integer|exists:images,id',
+                'discount_type'     => 'nullable|in:percent,fixed',
+                'discount_value'    => 'nullable|numeric|min:0',
+                'discount_start'    => 'nullable|date',
+                'discount_end'      => 'nullable|date|after_or_equal:discount_start',
             ]);
+
             if ($validator->fails()) {
                 return $this->respondWithError($validator->errors(), 422);
             }
-            $data = $validator->validated();
-            // Discount validation
+
+            $data        = $validator->validated();
+            $locationIds = array_key_exists('location_ids', $data) ? ($data['location_ids'] ?? []) : null;
+            unset($data['location_ids']);
+
             if (isset($data['discount_type'])) {
                 if (!isset($data['discount_value'])) {
                     return $this->respondWithError('Discount value is required when discount type is set.', 422);
@@ -375,31 +391,37 @@ class ProductController extends ImprovedController
                     return $this->respondWithError('Fixed discount cannot exceed the product price.', 422);
                 }
             }
+
             if (isset($data['name'])) {
                 $data['slug'] = \Illuminate\Support\Str::slug($data['name']);
             }
-            if (isset($data['manage_stock'])) {
-                if (!$data['manage_stock']) {
-                    $data['stock_quantity'] = 0;
-                }
+
+            if (isset($data['manage_stock']) && !$data['manage_stock']) {
+                $data['stock_quantity'] = 0;
             }
-            $subcategoryChanged = isset($data['subcategory_id']) && $data['subcategory_id'] !== $product->subcategory_id;
+
+            $subcategoryChanged = isset($data['subcategory_id']) && $data['subcategory_id'] != $product->subcategory_id;
             $product->update($data);
+
             if ($subcategoryChanged) {
                 $product->syncAttributesFromSubcategory();
             }
-            // Handle image upload
+
+            // Sync room tags only if the key was present in the request
+            if ($locationIds !== null) {
+                $product->locations()->sync($locationIds);
+            }
+
             if ($request->hasFile('images')) {
                 foreach ($request->file('images') as $imageFile) {
-                    $directory = 'products/' . $product->id;
-                    $path = $this->fileService->uploadFile($imageFile, $directory);
+                    $path = $this->fileService->uploadFile($imageFile, 'products/' . $product->id);
                     if ($path) {
                         $product->images()->create(['path' => $path]);
                     }
                 }
             }
-            // Handle image deletion
-            if (isset($data['delete_image_ids'])) {
+
+            if (!empty($data['delete_image_ids'])) {
                 foreach ($data['delete_image_ids'] as $imageId) {
                     $image = $product->images()->find($imageId);
                     if ($image) {
@@ -408,10 +430,11 @@ class ProductController extends ImprovedController
                     }
                 }
             }
+
             return $this->respondWithSuccess(
                 'Basic product information updated successfully',
                 200,
-                new ProductResource($product->load(['category', 'subcategory', 'location', 'images', 'attributeValues']))
+                new ProductResource($product->load(['category', 'subcategory', 'locations', 'images', 'attributeValues']))
             );
         } catch (\Exception $e) {
             return $this->respondWithError('Failed to update basic product info: ' . $e->getMessage(), 500);
@@ -419,20 +442,30 @@ class ProductController extends ImprovedController
     }
 
     /**
-     * Step 2: Add product attributes
+     * Step 2: Add / replace product attributes.
+     *
+     * For 'options' type attributes supply value_id.
+     * For 'number' or 'text' type attributes supply custom_value instead.
+     *
+     * Request body:
+     *   attributes: [
+     *     { attribute_id: 1, value_id: 5 },              // options
+     *     { attribute_id: 2, custom_value: "220" },       // number/text
+     *   ]
      */
     public function addAttributes(Request $request, Product $product)
     {
         try {
-            // Check ownership
             if ($product->user_id !== auth()->id()) {
                 return $this->respondWithError('Unauthorized', 403);
             }
 
             $validator = Validator::make($request->all(), [
-                'attributes' => 'required|array',
-                'attributes.*.attribute_id' => 'required|exists:attributes,id',
-                'attributes.*.value_id' => 'required|exists:attribute_values,id'
+                'attributes'              => 'required|array',
+                'attributes.*.attribute_id' => 'required|integer|exists:attributes,id',
+                // value_id or custom_value must be present (validated per-attribute below)
+                'attributes.*.value_id'   => 'sometimes|nullable|integer|exists:attribute_values,id',
+                'attributes.*.custom_value' => 'sometimes|nullable|string|max:500',
             ]);
 
             if ($validator->fails()) {
@@ -441,80 +474,95 @@ class ProductController extends ImprovedController
 
             $attributePairs = $request->input('attributes');
 
-            // Additional validation: ensure attribute-value pairs are valid for this subcategory
+            // Per-attribute validation: check type and ensure the right field is provided
             foreach ($attributePairs as $index => $pair) {
                 $attributeId = $pair['attribute_id'];
-                $valueId = $pair['value_id'];
+                $attribute   = Attribute::find($attributeId);
 
-                // Check if attribute belongs to product's subcategory
-                $attributeExists = $product->subcategory->attributes()
+                if (!$attribute) {
+                    return $this->respondWithError("Attribute ID {$attributeId} not found.", 422);
+                }
+
+                // Must belong to this product's subcategory
+                $belongsToSubcategory = $product->subcategory->attributes()
                     ->where('attributes.id', $attributeId)
                     ->exists();
 
-                if (!$attributeExists) {
+                if (!$belongsToSubcategory) {
                     return $this->respondWithError(
-                        "Attribute ID {$attributeId} does not belong to subcategory '{$product->subcategory->name}'",
+                        "Attribute '{$attribute->name}' does not belong to subcategory '{$product->subcategory->name}'.",
                         422
                     );
                 }
 
-                // Check if value belongs to the attribute
-                $valueExists = \App\Models\AttributeValue::where('id', $valueId)
-                    ->where('attribute_id', $attributeId)
-                    ->exists();
-
-                if (!$valueExists) {
-                    return $this->respondWithError(
-                        "Value ID {$valueId} does not belong to attribute ID {$attributeId}",
-                        422
-                    );
+                if ($attribute->acceptsCustomValue()) {
+                    // number/text — custom_value required
+                    if (empty($pair['custom_value'])) {
+                        return $this->respondWithError(
+                            "Attribute '{$attribute->name}' (type: {$attribute->value_type}) requires a custom_value.",
+                            422
+                        );
+                    }
+                    if ($attribute->value_type === 'number' && !is_numeric($pair['custom_value'])) {
+                        return $this->respondWithError(
+                            "Attribute '{$attribute->name}' requires a numeric custom_value.",
+                            422
+                        );
+                    }
+                } else {
+                    // options — value_id required and must belong to this attribute
+                    if (empty($pair['value_id'])) {
+                        return $this->respondWithError(
+                            "Attribute '{$attribute->name}' requires a value_id.",
+                            422
+                        );
+                    }
+                    $valueExists = \App\Models\AttributeValue::where('id', $pair['value_id'])
+                        ->where('attribute_id', $attributeId)
+                        ->exists();
+                    if (!$valueExists) {
+                        return $this->respondWithError(
+                            "Value ID {$pair['value_id']} does not belong to attribute '{$attribute->name}'.",
+                            422
+                        );
+                    }
                 }
             }
 
-            // Convert to attribute_id => value_id format for setAttributeValues method
-            $attributeValues = [];
-            foreach ($attributePairs as $pair) {
-                $attributeValues[$pair['attribute_id']] = $pair['value_id'];
-            }
-
-            // Update product attributes using the correct method
-            $product->setAttributeValues($attributeValues);
+            // Hand off to the service (replace = true: full replacement of attribute set)
+            $this->attributeService->handleAttributeUpdate($product, ['replace' => $attributePairs]);
 
             return $this->respondWithSuccess(
                 'Product attributes updated successfully',
                 200,
-                new ProductResource($product->load(['category', 'subcategory', 'location', 'attributeValues.attribute', 'images']))
+                new ProductResource($product->load(['category', 'subcategory', 'locations', 'attributeValues.attribute', 'images']))
             );
-
         } catch (\Exception $e) {
             return $this->respondWithError('Failed to update attributes: ' . $e->getMessage(), 500);
         }
     }
 
     /**
-     * Step 3: Upload images
+     * Step 3: Upload images.
      */
     public function uploadImages(Request $request, Product $product)
     {
         try {
-            // Check ownership
             if ($product->user_id !== auth()->id()) {
                 return $this->respondWithError('Unauthorized', 403);
             }
 
             $validator = Validator::make($request->all(), [
-                'images' => 'required|array',
-                'images.*' => 'required|image|mimes:jpeg,png,jpg,gif|max:2048'
+                'images'   => 'required|array',
+                'images.*' => 'required|image|mimes:jpeg,png,jpg,gif|max:2048',
             ]);
 
             if ($validator->fails()) {
                 return $this->respondWithError($validator->errors(), 422);
             }
 
-            $images = $request->file('images');
-            foreach ($images as $imageFile) {
-                $directory = 'products/' . $product->id;
-                $path = $this->fileService->uploadFile($imageFile, $directory);
+            foreach ($request->file('images') as $imageFile) {
+                $path = $this->fileService->uploadFile($imageFile, 'products/' . $product->id);
                 if ($path) {
                     $product->images()->create(['path' => $path]);
                 }
@@ -523,75 +571,66 @@ class ProductController extends ImprovedController
             return $this->respondWithSuccess(
                 'Images uploaded successfully',
                 200,
-                new ProductResource($product->load(['category', 'subcategory', 'location', 'images', 'attributeValues.attribute']))
+                new ProductResource($product->load(['category', 'subcategory', 'locations', 'images', 'attributeValues.attribute']))
             );
-
         } catch (\Exception $e) {
             return $this->respondWithError('Failed to upload images: ' . $e->getMessage(), 500);
         }
     }
 
     /**
-     * Step 4: Review and publish (automatically sets to active)
+     * Step 4: Review and publish.
      */
     public function reviewAndPublish(Request $request, Product $product)
     {
         try {
-            // Check ownership
             if ($product->user_id !== auth()->id()) {
                 return $this->respondWithError('Unauthorized', 403);
             }
 
-            // Check if product is ready to publish (all steps completed)
             if (!$product->name || !$product->description || !$product->price || !$product->subcategory_id) {
-                return $this->respondWithError('Product cannot be published: Missing required information', 422);
+                return $this->respondWithError('Product cannot be published: Missing required information.', 422);
             }
 
             if (!$product->attributeValues()->exists()) {
-                return $this->respondWithError('Product cannot be published: No attributes set', 422);
+                return $this->respondWithError('Product cannot be published: No attributes set.', 422);
             }
 
             if (!$product->images()->exists()) {
-                return $this->respondWithError('Product cannot be published: No images uploaded', 422);
+                return $this->respondWithError('Product cannot be published: No images uploaded.', 422);
             }
 
-            // Automatically set status to active when publishing
-            $product->update([
-                'status' => 'active'
-            ]);
+            $product->update(['status' => 'active']);
 
             return $this->respondWithSuccess(
                 'Product published successfully',
                 200,
-                new ProductResource($product->load(['category', 'subcategory', 'location', 'images', 'attributeValues.attribute']))
+                new ProductResource($product->load(['category', 'subcategory', 'locations', 'images', 'attributeValues.attribute']))
             );
-
         } catch (\Exception $e) {
             return $this->respondWithError('Failed to publish product: ' . $e->getMessage(), 500);
         }
     }
 
     /**
-     * Update product status (for sellers and admins)
+     * Update product status.
      */
     public function updateStatus(Request $request, Product $product)
     {
         try {
             $user = auth()->user();
 
-            // Check ownership for sellers, allow all for admins
             if (!$user->hasRole('admin') && $product->user_id !== $user->id) {
                 return $this->respondWithError('Unauthorized', 403);
             }
 
-            // Define allowed statuses based on user role
             $allowedStatuses = $user->hasRole('admin')
-                ? ['active', 'paused', 'denied', 'out_of_stock']  // Admin can set any status
-                : ['active', 'paused'];  // Sellers can only activate/pause
+                ? ['active', 'paused', 'denied', 'out_of_stock']
+                : ['active', 'paused'];
 
             $validator = Validator::make($request->all(), [
                 'status' => 'required|in:' . implode(',', $allowedStatuses),
-                'reason' => 'required_if:status,denied|string|max:500'  // Required when admin denies
+                'reason' => 'required_if:status,denied|string|max:500',
             ]);
 
             if ($validator->fails()) {
@@ -601,152 +640,150 @@ class ProductController extends ImprovedController
             $newStatus = $request->input('status');
             $oldStatus = $product->status;
 
-            // Additional validation for sellers
             if (!$user->hasRole('admin')) {
-                // Sellers can only change status of published products
                 if ($product->status === 'draft') {
                     return $this->respondWithError('Cannot change status of draft products. Use publish endpoint instead.', 422);
                 }
-
                 if ($product->status === 'denied') {
                     return $this->respondWithError('Cannot change status of denied products. Contact admin for review.', 422);
                 }
             }
 
-            // Update product status
-            $updateData = ['status' => $newStatus];
+            $updateData   = ['status' => $newStatus];
             $denialReason = '';
 
-            // Add denial reason if provided
             if ($newStatus === 'denied' && $request->has('reason')) {
-                $denialReason = $request->input('reason');
+                $denialReason             = $request->input('reason');
                 $updateData['denial_reason'] = $denialReason;
             }
 
             $product->update($updateData);
 
-            // Fire product status changed event if status actually changed
             if ($oldStatus !== $newStatus) {
                 event(new ProductStatusChanged($product, $oldStatus, $newStatus, $denialReason));
             }
 
-            $message = match($newStatus) {
-                'active' => 'Product activated successfully',
-                'paused' => 'Product paused successfully',
-                'denied' => 'Product denied successfully',
-                'out_of_stock' => 'Product marked as out of stock',
-                default => 'Product status updated successfully'
+            $message = match ($newStatus) {
+                'active'      => 'Product activated successfully',
+                'paused'      => 'Product paused successfully',
+                'denied'      => 'Product denied successfully',
+                'out_of_stock'=> 'Product marked as out of stock',
+                default       => 'Product status updated successfully',
             };
 
             return $this->respondWithSuccess(
                 $message,
                 200,
-                new ProductResource($product->load(['category', 'subcategory', 'location', 'images', 'attributeValues.attribute']))
+                new ProductResource($product->load(['category', 'subcategory', 'locations', 'images', 'attributeValues.attribute']))
             );
-
         } catch (\Exception $e) {
             return $this->respondWithError('Failed to update product status: ' . $e->getMessage(), 500);
         }
     }
 
-    /**
-     * Update or set a product's discount (standalone endpoint)
-     * Route: PUT /products/{product}/discount
-     */
+    // ===== DISCOUNT MANAGEMENT =====
+
     public function updateDiscount(Request $request, Product $product)
     {
-        // Only owner or admin
         if ($product->user_id !== auth()->id() && !auth()->user()->hasRole('admin')) {
             return $this->respondWithError('Unauthorized', 403);
         }
+
         $validator = Validator::make($request->all(), [
-            'discount_type' => 'required|in:percent,fixed',
+            'discount_type'  => 'required|in:percent,fixed',
             'discount_value' => 'required|numeric|min:0',
             'discount_start' => 'nullable|date',
-            'discount_end' => 'nullable|date|after_or_equal:discount_start',
+            'discount_end'   => 'nullable|date|after_or_equal:discount_start',
         ]);
+
         if ($validator->fails()) {
             return $this->respondWithError($validator->errors(), 422);
         }
+
         $data = $validator->validated();
-        // Discount validation
-        if ($data['discount_type'] === 'percent' && ($data['discount_value'] < 0 || $data['discount_value'] > 100)) {
+
+        if ($data['discount_type'] === 'percent' && $data['discount_value'] > 100) {
             return $this->respondWithError('Percent discount must be between 0 and 100.', 422);
         }
-        $price = $product->price;
-        if ($data['discount_type'] === 'fixed' && $data['discount_value'] > $price) {
+        if ($data['discount_type'] === 'fixed' && $data['discount_value'] > $product->price) {
             return $this->respondWithError('Fixed discount cannot exceed the product price.', 422);
         }
+
         $product->update([
-            'discount_type' => $data['discount_type'],
+            'discount_type'  => $data['discount_type'],
             'discount_value' => $data['discount_value'],
             'discount_start' => $data['discount_start'] ?? null,
-            'discount_end' => $data['discount_end'] ?? null,
+            'discount_end'   => $data['discount_end'] ?? null,
         ]);
-        return $this->respondWithSuccess('Product discount updated successfully', 200, new ProductResource($product->load(['category', 'subcategory', 'location', 'images', 'attributeValues.attribute'])));
+
+        return $this->respondWithSuccess(
+            'Product discount updated successfully',
+            200,
+            new ProductResource($product->load(['category', 'subcategory', 'locations', 'images', 'attributeValues.attribute']))
+        );
     }
 
-    /**
-     * Remove a product's discount (standalone endpoint)
-     * Route: DELETE /products/{product}/discount
-     */
     public function removeDiscount(Request $request, Product $product)
     {
-        // Only owner or admin
         if ($product->user_id !== auth()->id() && !auth()->user()->hasRole('admin')) {
             return $this->respondWithError('Unauthorized', 403);
         }
+
         $product->update([
-            'discount_type' => null,
+            'discount_type'  => null,
             'discount_value' => null,
             'discount_start' => null,
-            'discount_end' => null,
+            'discount_end'   => null,
         ]);
-        return $this->respondWithSuccess('Product discount removed successfully', 200, new ProductResource($product->load(['category', 'subcategory', 'location', 'images', 'attributeValues.attribute'])));
+
+        return $this->respondWithSuccess(
+            'Product discount removed successfully',
+            200,
+            new ProductResource($product->load(['category', 'subcategory', 'locations', 'images', 'attributeValues.attribute']))
+        );
     }
 
-    // ===== SELLER-SPECIFIC PRODUCT MANAGEMENT =====
+    // ===== SELLER PRODUCT MANAGEMENT =====
 
     /**
-     * Get products for the authenticated seller
+     * Get products for the authenticated seller.
+     * category_id and location_id are now independent optional filters.
      */
     public function myProducts(Request $request)
     {
         try {
             $validator = Validator::make($request->all(), [
-                'status' => 'sometimes|in:draft,active,paused,denied,out_of_stock',
-                'sort_by' => 'sometimes|in:name,price,created_at,updated_at,stock_quantity',
+                'status'         => 'sometimes|in:draft,active,paused,denied,out_of_stock',
+                'sort_by'        => 'sometimes|in:name,price,created_at,updated_at,stock_quantity',
                 'sort_direction' => 'sometimes|in:asc,desc',
-                'stock_status' => 'sometimes|in:in_stock,out_of_stock,low_stock',
-                'keyword' => 'sometimes|string|max:255',
-                'category_id' => 'sometimes|integer|exists:categories,id',
-                'location_id' => 'sometimes|integer|exists:locations,id',
+                'stock_status'   => 'sometimes|in:in_stock,out_of_stock,low_stock',
+                'keyword'        => 'sometimes|string|max:255',
+                'category_id'    => 'sometimes|integer|exists:categories,id',
                 'subcategory_id' => 'sometimes|integer|exists:subcategories,id',
+                'location_id'    => 'sometimes|integer|exists:locations,id',
             ]);
 
             if ($validator->fails()) {
                 return $this->respondWithError($validator->errors(), 422);
             }
 
-            $filters = $request->only(['status', 'sort_by', 'sort_direction', 'stock_status', 'keyword', 'category_id', 'location_id']);
-            // Only include subcategory_id if both category_id and location_id are present
-            if ($request->filled('category_id') && $request->filled('location_id') && $request->filled('subcategory_id')) {
-                $filters['subcategory_id'] = $request->input('subcategory_id');
-            }
+            $filters = $request->only([
+                'status', 'sort_by', 'sort_direction', 'stock_status',
+                'keyword', 'category_id', 'subcategory_id', 'location_id',
+            ]);
             $filters['seller_id'] = auth()->id();
-            $pageSize = 10; // Fixed page size
 
-            $products = $this->productService->searchProducts($filters, $pageSize, false);
+            $products = $this->productService->searchProducts($filters, 10, false);
 
             return $this->respondWithSuccess('Your products retrieved successfully', 200, [
-                'products' => ProductResource::collection($products->items()),
+                'products'   => ProductResource::collection($products->items()),
                 'pagination' => [
-                    'current_page' => $products->currentPage(),
-                    'last_page' => $products->lastPage(),
-                    'per_page' => $products->perPage(),
-                    'total' => $products->total(),
-                    'has_more_pages' => $products->hasMorePages(),
-                ]
+                    'current_page'  => $products->currentPage(),
+                    'last_page'     => $products->lastPage(),
+                    'per_page'      => $products->perPage(),
+                    'total'         => $products->total(),
+                    'has_more_pages'=> $products->hasMorePages(),
+                ],
             ]);
         } catch (\Exception $e) {
             Log::error('Error retrieving seller products', ['error' => $e->getMessage()]);
@@ -754,15 +791,10 @@ class ProductController extends ImprovedController
         }
     }
 
-    /**
-     * Get product statistics for the authenticated seller
-     */
     public function myProductStats()
     {
         try {
-            $sellerId = auth()->id();
-            $stats = $this->productService->getSellerProductStats($sellerId);
-
+            $stats = $this->productService->getSellerProductStats(auth()->id());
             return $this->respondWithSuccess('Product statistics retrieved successfully', 200, $stats);
         } catch (\Exception $e) {
             Log::error('Error retrieving seller product stats', ['error' => $e->getMessage()]);
@@ -770,27 +802,24 @@ class ProductController extends ImprovedController
         }
     }
 
-    /**
-     * Bulk update product status for seller
-     */
     public function bulkUpdateStatus(Request $request)
     {
         try {
             $validator = Validator::make($request->all(), [
-                'product_ids' => 'required|array|min:1',
+                'product_ids'   => 'required|array|min:1',
                 'product_ids.*' => 'integer|exists:products,id',
-                'status' => 'required|in:active,paused'
+                'status'        => 'required|in:active,paused',
             ]);
 
             if ($validator->fails()) {
                 return $this->respondWithError($validator->errors(), 422);
             }
 
-            $productIds = $request->input('product_ids');
-            $status = $request->input('status');
-            $sellerId = auth()->id();
-
-            $result = $this->productService->bulkUpdateStatus($productIds, $status, $sellerId);
+            $result = $this->productService->bulkUpdateStatus(
+                $request->input('product_ids'),
+                $request->input('status'),
+                auth()->id()
+            );
 
             return $this->respondWithSuccess('Products status updated successfully', 200, $result);
         } catch (\Exception $e) {
@@ -799,68 +828,61 @@ class ProductController extends ImprovedController
         }
     }
 
-    /**
-     * Get the attributes and their values for a specific product.
-     */
+    // ===== ATTRIBUTE RETRIEVAL =====
+
     public function getAttributes(Product $product)
     {
         try {
-            // Ensure attributeValues and their attributes are loaded
             $product->load(['attributeValues.attribute']);
+
             $attributes = $product->attributeValues->map(function ($attributeValue) {
                 return [
-                    'id' => $attributeValue->attribute->id,
-                    'name' => $attributeValue->attribute->name,
+                    'id'           => $attributeValue->attribute->id,
+                    'name'         => $attributeValue->attribute->name,
+                    'value_type'   => $attributeValue->attribute->value_type ?? 'options',
                     'value' => [
-                        'id' => $attributeValue->id,
-                        'name' => $attributeValue->name,
+                        'id'             => $attributeValue->id,
+                        'name'           => $attributeValue->name,
                         'representation' => $attributeValue->representation,
-                    ]
+                        'custom_value'   => $attributeValue->pivot->custom_value ?? null,
+                    ],
                 ];
             });
+
             return $this->respondWithSuccess('Product attributes retrieved successfully', 200, $attributes);
         } catch (\Exception $e) {
-            \Log::error('Error retrieving product attributes', [
-                'error' => $e->getMessage(),
+            Log::error('Error retrieving product attributes', [
+                'error'      => $e->getMessage(),
                 'product_id' => $product->id ?? null,
-                'trace' => $e->getTraceAsString()
+                'trace'      => $e->getTraceAsString(),
             ]);
             return $this->respondWithError('Error retrieving product attributes', 500);
         }
     }
 
-    /**
-     * Get top products by sales for home page
-     * Returns the 10 best-selling products
-     */
+    // ===== HOME PAGE PRODUCTS =====
+
     public function topProducts(Request $request)
     {
         try {
             $products = $this->getRankedProducts(10, 'top', false);
-
             return $this->respondWithSuccess('Top products retrieved successfully', 200, [
                 'products' => ProductListResource::collection($products),
-                'count' => $products->count()
+                'count'    => $products->count(),
             ]);
-
         } catch (\Exception $e) {
             Log::error('Error retrieving top products', ['error' => $e->getMessage()]);
             return $this->respondWithError('Error retrieving top products: ' . $e->getMessage(), 500);
         }
     }
 
-    /**
-     * Get trending products for home page.
-     * Uses the same ranking logic as top products, exposed under a clearer link.
-     */
     public function trendingProducts(Request $request)
     {
         try {
             $products = $this->getRankedProducts(10, 'trending', false);
-
             return $this->respondWithSuccess('Trending products retrieved successfully', 200, [
                 'products' => ProductListResource::collection($products),
-                'count' => $products->count()
+                'count'    => $products->count(),
             ]);
         } catch (\Exception $e) {
             Log::error('Error retrieving trending products', ['error' => $e->getMessage()]);
@@ -868,68 +890,45 @@ class ProductController extends ImprovedController
         }
     }
 
-    /**
-     * Get featured products for home page
-     * Returns the 10 featured products, sorted by sales
-     */
     public function featuredProducts(Request $request)
     {
         try {
             $products = $this->getRankedProducts(10, 'top', true);
-
             return $this->respondWithSuccess('Featured products retrieved successfully', 200, [
                 'products' => ProductListResource::collection($products),
-                'count' => $products->count()
+                'count'    => $products->count(),
             ]);
-
         } catch (\Exception $e) {
             Log::error('Error retrieving featured products', ['error' => $e->getMessage()]);
             return $this->respondWithError('Error retrieving featured products: ' . $e->getMessage(), 500);
         }
     }
 
-    /**
-     * Fetch ranked products with shared eager loading and aggregate metrics.
-     */
     private function getRankedProducts(int $limit, string $mode = 'top', bool $featuredOnly = false)
     {
-        $query = Product::where('status', 'active');
+        $query       = Product::where('status', 'active');
+        $salesWindow = now()->subDays(14);
 
         if ($featuredOnly) {
             $query->where('is_featured', true);
         }
 
-        $salesWindow = now()->subDays(14);
-
         return $query->with([
                 'category',
                 'subcategory',
                 'images',
-                'user' => function($q) {
-                    $q->select('id')->with(['seller' => function($q) {
-                        $q->select('id', 'user_id', 'business_name');
-                    }]);
-                }
+                'locations',
+                'user' => fn($q) => $q->select('id')->with(['seller' => fn($q) => $q->select('id', 'user_id', 'business_name')]),
             ])
             ->withCount([
-                'orderItems as sales_count' => function($q) {
-                    $q->whereHas('order', function($q) {
-                        $q->where('status', '!=', 'cancelled');
-                    });
-                },
-                'reviews as review_count' => function($q) {
-                    $q->where('status', 'active')
-                      ->whereNull('parent_review_id');
-                }
+                'orderItems as sales_count' => fn($q) => $q->whereHas('order', fn($q) => $q->where('status', '!=', 'cancelled')),
+                'reviews as review_count'   => fn($q) => $q->where('status', 'active')->whereNull('parent_review_id'),
             ])
-            ->when($mode === 'trending', function($query) use ($salesWindow) {
-                $query->withSum([
-                    'orderItems as trending_score' => function($q) use ($salesWindow) {
-                        $q->where('created_at', '>=', $salesWindow)
-                          ->whereHas('order', function($q) {
-                              $q->where('status', '!=', 'cancelled');
-                          });
-                    }
+            ->when($mode === 'trending', function ($q) use ($salesWindow) {
+                $q->withSum([
+                    'orderItems as trending_score' => fn($sq) => $sq
+                        ->where('created_at', '>=', $salesWindow)
+                        ->whereHas('order', fn($sq) => $sq->where('status', '!=', 'cancelled')),
                 ], 'quantity');
             })
             ->orderBy($mode === 'trending' ? 'trending_score' : 'sales_count', 'desc')

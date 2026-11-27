@@ -399,5 +399,24 @@ Route::get('/subcategories/slug/{slug}', [SubcategoryController::class, 'showByS
 Route::get('/locations/slug/{slug}', [LocationController::class, 'showBySlug']);
 Route::get('/attributes/slug/{slug}', [AttributeController::class, 'showBySlug']);
 Route::get('/attributes/{attribute}/values/slug/{slug}', [AttributeValueController::class, 'showBySlug']);
-// Subcategory filter by category/location slug
+// Subcategory filter by category/location slug (location parameter is deprecated)
 Route::get('/subcategories/filter', [SubcategoryController::class, 'filterByCategoryAndLocation']);
+
+// Attribute attachment to subcategory
+Route::middleware('auth:sanctum')->group(function () {
+    Route::post('/attributes/subcategory/{subcategoryId}/attach', [AttributeController::class, 'attachToSubcategory'])
+         ->name('attributes.subcategory.attach');
+});
+
+// ===== CONVENIENCE BROWSE ROUTES =====
+// Category-first browse: GET /categories/{id}/products?subcategory_id=&location_id=&...
+Route::get('/categories/{categoryId}/products', function (\Illuminate\Http\Request $request, $categoryId) {
+    $request->merge(['category_id' => $categoryId]);
+    return app()->call([ProductController::class, 'index'], ['request' => $request]);
+})->name('categories.products');
+
+// Room-first browse: GET /locations/{id}/products?category_id=&subcategory_id=&...
+Route::get('/locations/{locationId}/products', function (\Illuminate\Http\Request $request, $locationId) {
+    $request->merge(['location_id' => $locationId]);
+    return app()->call([ProductController::class, 'index'], ['request' => $request]);
+})->name('locations.products');

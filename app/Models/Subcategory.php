@@ -27,6 +27,8 @@ class Subcategory extends Model
   public function attributes()
   {
     return $this->belongsToMany(Attribute::class, 'subcategory_attributes')
+      ->withPivot('is_required', 'is_filterable', 'display_order', 'sort_order', 'help_text')
+      ->withTimestamps()
       ->select('attributes.*');
   }
 

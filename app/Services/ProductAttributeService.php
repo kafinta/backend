@@ -7,12 +7,9 @@ use App\Models\Attribute;
 use App\Models\Subcategory;
 use App\Models\AttributeValue;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Session;
 use App\Http\Resources\AttributeResource;
 use Illuminate\Support\Facades\Log;
 
-
-// Events
 use App\Events\Product\AttributeAdded;
 use App\Events\Product\AttributeUpdated;
 use App\Events\Product\AttributeRemoved;
@@ -20,306 +17,32 @@ use App\Events\Product\ValidationFailed;
 
 class ProductAttributeService
 {
-    public function __construct()
-    {
-        // Constructor simplified - no longer needs MultistepFormService
-    }
+    // ===== PUBLIC API =====
 
     /**
-     * Handle attribute updates with support for add/remove/replace operations
-     */
-    /**
-     * Handle attribute updates for a product
+     * Handle attribute updates for a product.
      *
-     * @param Product $product
-     * @param array $changes Array containing attribute changes
-     *                      Format:
-     *                      [
-     *                          'update' => [
-     *                              ['attribute_id' => 1, 'value_id' => 2],  // Update existing attribute to new value
-     *                          ],
-     *                          'add' => [
-     *                              ['attribute_id' => 3, 'value_id' => 4],  // Add new attribute-value pair
-     *                          ],
-     *                          'remove' => [
-     *                              ['attribute_id' => 5]  // Remove attribute entirely
-     *                          ]
-     *                      ]
+     * Each entry in $changes may use one of three keys:
+     *   'add'     => [['attribute_id'=>1, 'value_id'=>2], ...]         (options type)
+     *   'add'     => [['attribute_id'=>1, 'custom_value'=>'220cm'], ...]  (number/text type)
+     *   'update'  => same shape as add
+     *   'remove'  => [['attribute_id'=>5], ...]
+     *   'replace' => complete replacement, same shape as add
      */
     public function handleAttributeUpdate(Product $product, array $changes): void
     {
         try {
             DB::beginTransaction();
 
-            // Check if the product's subcategory has changed recently
             $subcategoryChanged = $product->wasChanged('subcategory_id');
 
-            // If subcategory has changed, we need to handle attributes differently
             if ($subcategoryChanged) {
-                Log::info('Subcategory changed, handling attributes accordingly', [
-                    'product_id' => $product->id,
-                    'old_subcategory_id' => $product->getOriginal('subcategory_id'),
-                    'new_subcategory_id' => $product->subcategory_id
-                ]);
-
-                // Get all existing attribute values
-                $existingAttributeValues = $product->attributeValues()
-                    ->with('attribute')
-                    ->get();
-
-                // Get all attributes for the new subcategory
-                $newSubcategoryAttributes = $product->subcategory->attributes()
-                    ->select('attributes.*')
-                    ->with(['values' => function($query) {
-                        $query->select('attribute_values.*');
-                    }])
-                    ->get();
-
-                // Get attribute IDs that are valid for the new subcategory
-                $validAttributeIds = $newSubcategoryAttributes->pluck('id')->toArray();
-
-                // Identify attributes to keep (those that belong to both the old and new subcategory)
-                $attributesToKeep = $existingAttributeValues->filter(function($value) use ($validAttributeIds) {
-                    return in_array($value->attribute_id, $validAttributeIds);
-                });
-
-                // Remove all attribute values
-                $product->attributeValues()->detach();
-
-                // Re-attach the valid ones
-                foreach ($attributesToKeep as $value) {
-                    $product->attributeValues()->attach($value->id);
-
-                    Log::info('Kept existing attribute after subcategory change', [
-                        'product_id' => $product->id,
-                        'attribute_id' => $value->attribute_id,
-                        'value_id' => $value->id,
-                        'attribute_name' => $value->attribute->name ?? 'Unknown'
-                    ]);
-                }
-
-                // If we have new attributes to add, validate them against the new subcategory
-                if (isset($changes['add'])) {
-                    // Validate all new values against the new subcategory
-                    $this->validateAttributeValues($changes['add'], $product->subcategory);
-
-                    // Get existing attribute IDs after re-attaching valid ones
-                    $existingAttributeIds = $product->attributeValues()
-                        ->pluck('attribute_id')
-                        ->toArray();
-
-                    // Process each new attribute
-                    foreach ($changes['add'] as $add) {
-                        $attributeId = $add['attribute_id'];
-                        $valueId = $add['value_id'];
-
-                        // Check if this attribute already exists for the product
-                        if (in_array($attributeId, $existingAttributeIds)) {
-                            // Update the existing attribute value
-                            $product->attributeValues()
-                                ->where('attribute_id', $attributeId)
-                                ->delete();
-                            $product->attributeValues()->attach($valueId);
-
-                            Log::info('Updated existing attribute after subcategory change', [
-                                'product_id' => $product->id,
-                                'attribute_id' => $attributeId,
-                                'value_id' => $valueId
-                            ]);
-                        } else {
-                            // Add new attribute value
-                            $product->attributeValues()->attach($valueId);
-
-                            // Get attribute and value details for the event
-                            $attribute = Attribute::find($attributeId);
-                            $attributeValue = AttributeValue::find($valueId);
-
-                            // Dispatch event
-                            event(new AttributeAdded(
-                                $product,
-                                $attributeId,
-                                $valueId,
-                                $attribute ? $attribute->name : null,
-                                $attributeValue ? $attributeValue->name : null
-                            ));
-
-                            Log::info('Added new attribute after subcategory change', [
-                                'product_id' => $product->id,
-                                'attribute_id' => $attributeId,
-                                'value_id' => $valueId
-                            ]);
-                        }
-                    }
-                }
+                $this->handleSubcategoryChangeUpdate($product, $changes);
             } else {
-                // Normal attribute update flow (no subcategory change)
-
-                // Get existing attribute values with their attribute info
-                $existingAttributeValues = $product->attributeValues()
-                    ->with('attribute')
-                    ->get();
-
-                // Create a map of attribute_id => value_id for easier lookup
-                $existingAttributeMap = $existingAttributeValues->pluck('id', 'attribute_id')->toArray();
-
-                // Get existing attribute IDs for checking duplicates
-                $existingAttributeIds = array_keys($existingAttributeMap);
-
-                // Combine update and add operations for simpler processing
-                $attributesToProcess = [];
-
-                if (isset($changes['update'])) {
-                    $attributesToProcess = array_merge($attributesToProcess, $changes['update']);
-                }
-
-                if (isset($changes['add'])) {
-                    $attributesToProcess = array_merge($attributesToProcess, $changes['add']);
-                }
-
-                // Validate all attributes against the subcategory
-                $this->validateAttributeValues($attributesToProcess, $product->subcategory);
-
-                // Process each attribute
-                foreach ($attributesToProcess as $attribute) {
-                    $attributeId = $attribute['attribute_id'];
-                    $valueId = $attribute['value_id'];
-
-                    // Check if this attribute already exists for the product
-                    if (in_array($attributeId, $existingAttributeIds)) {
-                        // Update the existing attribute value only if it's different
-                        $currentValueId = $existingAttributeMap[$attributeId];
-
-                        if ($currentValueId != $valueId) {
-                            // Update the existing attribute value
-                            $product->attributeValues()
-                                ->where('attribute_id', $attributeId)
-                                ->delete();
-                            $product->attributeValues()->attach($valueId);
-
-                            // Get attribute and value details for the event
-                            $attribute = Attribute::find($attributeId);
-                            $oldValue = AttributeValue::find($currentValueId);
-                            $newValue = AttributeValue::find($valueId);
-
-                            // Dispatch event
-                            event(new AttributeUpdated(
-                                $product,
-                                $attributeId,
-                                $currentValueId,
-                                $valueId,
-                                $attribute ? $attribute->name : null,
-                                $oldValue ? $oldValue->name : null,
-                                $newValue ? $newValue->name : null
-                            ));
-
-                            Log::info('Updated existing attribute', [
-                                'product_id' => $product->id,
-                                'attribute_id' => $attributeId,
-                                'old_value_id' => $currentValueId,
-                                'new_value_id' => $valueId
-                            ]);
-                        } else {
-                            Log::info('Attribute value unchanged, skipping update', [
-                                'product_id' => $product->id,
-                                'attribute_id' => $attributeId,
-                                'value_id' => $valueId
-                            ]);
-                        }
-                    } else {
-                        // Add new attribute value
-                        $product->attributeValues()->attach($valueId);
-
-                        // Get attribute and value details for the event
-                        $attribute = Attribute::find($attributeId);
-                        $attributeValue = AttributeValue::find($valueId);
-
-                        // Dispatch event
-                        event(new AttributeAdded(
-                            $product,
-                            $attributeId,
-                            $valueId,
-                            $attribute ? $attribute->name : null,
-                            $attributeValue ? $attributeValue->name : null
-                        ));
-
-                        Log::info('Added new attribute', [
-                            'product_id' => $product->id,
-                            'attribute_id' => $attributeId,
-                            'value_id' => $valueId
-                        ]);
-                    }
-                }
+                $this->handleNormalUpdate($product, $changes);
             }
 
-            // Handle attribute removals (if allowed by business rules)
-            if (isset($changes['remove'])) {
-                foreach ($changes['remove'] as $remove) {
-                    // Check if this is a required attribute
-                    $attribute = $product->subcategory->attributes()
-                        ->where('attributes.id', $remove['attribute_id'])
-                        ->wherePivot('is_required', true)
-                        ->first();
-
-                    if ($attribute) {
-                        throw new \InvalidArgumentException(
-                            "Cannot remove required attribute: {$attribute->name}"
-                        );
-                    }
-
-                    // Get the attribute and value details before removal
-                    $attributeId = $remove['attribute_id'];
-                    $attribute = Attribute::find($attributeId);
-
-                    // Find the current value for this attribute
-                    $currentValue = $product->attributeValues()
-                        ->where('attribute_id', $attributeId)
-                        ->first();
-
-                    // Remove the attribute value
-                    $product->attributeValues()
-                        ->where('attribute_id', $attributeId)
-                        ->delete();
-
-                    // Dispatch event
-                    event(new AttributeRemoved(
-                        $product,
-                        $attributeId,
-                        $currentValue ? $currentValue->id : null,
-                        $attribute ? $attribute->name : null,
-                        $currentValue ? $currentValue->name : null
-                    ));
-                }
-            }
-
-            // Handle complete replacement of attributes
-            if (isset($changes['replace'])) {
-                // First validate all the new values
-                $this->validateAttributeValues($changes['replace'], $product->subcategory);
-
-                // Get all existing attribute IDs
-                $existingAttributeIds = $product->attributeValues()
-                    ->pluck('attribute_id')
-                    ->toArray();
-
-                // Detach all existing attribute values
-                $product->attributeValues()->detach();
-
-                // Attach the new values
-                foreach ($changes['replace'] as $replace) {
-                    $product->attributeValues()->attach($replace['value_id']);
-                }
-
-                Log::info('Replaced all product attributes', [
-                    'product_id' => $product->id,
-                    'old_attribute_ids' => $existingAttributeIds,
-                    'new_attributes' => $changes['replace']
-                ]);
-            }
-
-            // Validate that all required attributes are still present
             $this->validateRequiredAttributes($product);
-
-            // Handle variant generation if needed
             $this->handleVariantGeneration($product);
 
             DB::commit();
@@ -327,16 +50,268 @@ class ProductAttributeService
             DB::rollBack();
             Log::error('Error updating product attributes', [
                 'product_id' => $product->id,
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString()
+                'error'      => $e->getMessage(),
+                'trace'      => $e->getTraceAsString(),
             ]);
             throw $e;
         }
     }
 
+    public function syncProductAttributes(Product $product)
+    {
+        return DB::transaction(fn() => $product->syncAttributesFromSubcategory());
+    }
+
+    public function updateAttributeValues(Product $product, array $attributeValues)
+    {
+        return DB::transaction(fn() => $product->setAttributeValues($attributeValues));
+    }
+
+    public function attachAttributeValues(Product $product, array $attributes): void
+    {
+        try {
+            DB::beginTransaction();
+
+            $validatedAttributes = $this->validateAttributeValues($attributes, $product->subcategory);
+            $existingMap         = $this->buildExistingAttributeMap($product);
+
+            foreach ($validatedAttributes as $attribute) {
+                $this->upsertAttributeValue($product, $attribute, $existingMap);
+            }
+
+            $this->validateRequiredAttributes($product);
+            $this->handleVariantGeneration($product);
+
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Error attaching product attributes', [
+                'product_id' => $product->id,
+                'error'      => $e->getMessage(),
+            ]);
+            throw $e;
+        }
+    }
+
+    // ===== INTERNAL HELPERS =====
+
+    private function handleSubcategoryChangeUpdate(Product $product, array $changes): void
+    {
+        $existingValues         = $product->attributeValues()->with('attribute')->get();
+        $newSubcategoryAttrIds  = $product->subcategory->attributes()->pluck('attributes.id')->toArray();
+
+        // Keep values whose attribute is still valid in the new subcategory
+        $valuesToKeep = $existingValues->filter(
+            fn($v) => in_array($v->attribute_id, $newSubcategoryAttrIds)
+        );
+
+        $product->attributeValues()->detach();
+
+        foreach ($valuesToKeep as $value) {
+            $this->attachValueRow($product, $value->id, $value->attribute_id, null);
+        }
+
+        if (isset($changes['add'])) {
+            $this->validateAttributeValues($changes['add'], $product->subcategory);
+            $existingMap = $this->buildExistingAttributeMap($product);
+            foreach ($changes['add'] as $item) {
+                $this->upsertAttributeValue($product, $item, $existingMap);
+            }
+        }
+    }
+
+    private function handleNormalUpdate(Product $product, array $changes): void
+    {
+        $existingMap = $this->buildExistingAttributeMap($product);
+
+        $toProcess = array_merge($changes['update'] ?? [], $changes['add'] ?? []);
+
+        if (!empty($toProcess)) {
+            $this->validateAttributeValues($toProcess, $product->subcategory);
+            foreach ($toProcess as $item) {
+                $this->upsertAttributeValue($product, $item, $existingMap);
+            }
+        }
+
+        if (isset($changes['remove'])) {
+            foreach ($changes['remove'] as $remove) {
+                $this->removeAttribute($product, $remove['attribute_id']);
+            }
+        }
+
+        if (isset($changes['replace'])) {
+            $this->validateAttributeValues($changes['replace'], $product->subcategory);
+            $product->attributeValues()->detach();
+            foreach ($changes['replace'] as $item) {
+                $emptyMap = [];
+                $this->upsertAttributeValue($product, $item, $emptyMap);
+            }
+        }
+    }
+
     /**
-     * Validate required attributes for a product
+     * Insert or update a single attribute value row on the product.
+     * Handles both options (value_id) and custom-value (number/text) paths.
      */
+    private function upsertAttributeValue(Product $product, array $item, array &$existingMap): void
+    {
+        $attributeId  = $item['attribute_id'];
+        $valueId      = $item['value_id'] ?? null;
+        $customValue  = $item['custom_value'] ?? null;
+
+        $isUpdate = isset($existingMap[$attributeId]);
+
+        if ($isUpdate) {
+            // Remove the old row for this attribute (we re-insert below)
+            DB::table('product_attribute_values')
+                ->where('product_id', $product->id)
+                ->where('attribute_id', $attributeId)
+                ->delete();
+        }
+
+        $this->attachValueRow($product, $valueId, $attributeId, $customValue);
+
+        // Update map so subsequent calls in the same loop know this attribute is now set
+        $existingMap[$attributeId] = $valueId ?? $customValue;
+
+        $logContext = ['product_id' => $product->id, 'attribute_id' => $attributeId];
+        if ($valueId)      $logContext['value_id']     = $valueId;
+        if ($customValue)  $logContext['custom_value']  = $customValue;
+        Log::info($isUpdate ? 'Updated attribute value' : 'Added attribute value', $logContext);
+    }
+
+    /**
+     * Write the pivot row directly — handles nullable attribute_value_id for custom-value rows.
+     */
+    private function attachValueRow(Product $product, ?int $valueId, int $attributeId, ?string $customValue): void
+    {
+        DB::table('product_attribute_values')->insert([
+            'product_id'          => $product->id,
+            'attribute_id'        => $attributeId,
+            'attribute_value_id'  => $valueId,
+            'custom_value'        => $customValue,
+            'created_at'          => now(),
+            'updated_at'          => now(),
+        ]);
+    }
+
+    private function removeAttribute(Product $product, int $attributeId): void
+    {
+        // Block removal of required attributes
+        $attribute = $product->subcategory->attributes()
+            ->where('attributes.id', $attributeId)
+            ->wherePivot('is_required', true)
+            ->first();
+
+        if ($attribute) {
+            throw new \InvalidArgumentException("Cannot remove required attribute: {$attribute->name}");
+        }
+
+        DB::table('product_attribute_values')
+            ->where('product_id', $product->id)
+            ->where('attribute_id', $attributeId)
+            ->delete();
+
+        Log::info('Removed attribute', ['product_id' => $product->id, 'attribute_id' => $attributeId]);
+    }
+
+    private function buildExistingAttributeMap(Product $product): array
+    {
+        return DB::table('product_attribute_values')
+            ->where('product_id', $product->id)
+            ->pluck('attribute_value_id', 'attribute_id')
+            ->toArray();
+    }
+
+    // ===== VALIDATION =====
+
+    /**
+     * Validate a list of attribute items against the subcategory schema.
+     *
+     * Each item must contain:
+     *   - attribute_id (int, required)
+     *   - value_id (int)        — for 'options' type attributes
+     *   - custom_value (string) — for 'number' or 'text' type attributes
+     *
+     * Returns the validated array.
+     */
+    protected function validateAttributeValues(array $attributes, Subcategory $subcategory): array
+    {
+        $subcategoryAttributeIds = $subcategory->attributes()->pluck('attributes.id')->toArray();
+
+        if (empty($subcategoryAttributeIds)) {
+            throw new \InvalidArgumentException(
+                'No attributes found for subcategory ID: ' . $subcategory->id
+            );
+        }
+
+        // Build allowed option-value IDs keyed by attribute_id
+        $allowedValues = $subcategory->attributes()
+            ->select('attributes.*')
+            ->with(['values' => fn($q) => $q->select('attribute_values.*')])
+            ->get()
+            ->mapWithKeys(fn($attr) => [$attr->id => $attr->values->pluck('id')->toArray()])
+            ->toArray();
+
+        $usedAttributes = [];
+
+        foreach ($attributes as $item) {
+            if (!isset($item['attribute_id'])) {
+                throw new \InvalidArgumentException('Each attribute item must contain attribute_id');
+            }
+
+            $attributeId = $item['attribute_id'];
+            $valueId     = $item['value_id'] ?? null;
+            $customValue = $item['custom_value'] ?? null;
+
+            if (in_array($attributeId, $usedAttributes)) {
+                throw new \InvalidArgumentException(
+                    "Duplicate attribute ID: {$attributeId}. Only one value per attribute is allowed."
+                );
+            }
+
+            if (!in_array($attributeId, $subcategoryAttributeIds)) {
+                throw new \InvalidArgumentException(
+                    "Attribute ID {$attributeId} does not belong to subcategory ID {$subcategory->id}"
+                );
+            }
+
+            // Load the attribute to check its value_type
+            $attribute = Attribute::find($attributeId);
+
+            if ($attribute && $attribute->acceptsCustomValue()) {
+                // number/text path: custom_value is required, value_id must be absent
+                if ($customValue === null || $customValue === '') {
+                    throw new \InvalidArgumentException(
+                        "Attribute '{$attribute->name}' (type: {$attribute->value_type}) requires a custom_value string."
+                    );
+                }
+                if ($attribute->value_type === 'number' && !is_numeric($customValue)) {
+                    throw new \InvalidArgumentException(
+                        "Attribute '{$attribute->name}' requires a numeric custom_value. Got: '{$customValue}'"
+                    );
+                }
+            } else {
+                // options path: value_id is required and must be valid for this subcategory
+                if ($valueId === null) {
+                    throw new \InvalidArgumentException(
+                        "Attribute ID {$attributeId} requires a value_id."
+                    );
+                }
+
+                if (!isset($allowedValues[$attributeId]) || !in_array($valueId, $allowedValues[$attributeId])) {
+                    throw new \InvalidArgumentException(
+                        "Invalid value_id {$valueId} for attribute ID {$attributeId} in subcategory '{$subcategory->name}'"
+                    );
+                }
+            }
+
+            $usedAttributes[] = $attributeId;
+        }
+
+        return $attributes;
+    }
+
     protected function validateRequiredAttributes(Product $product): void
     {
         $requiredAttributes = $product->subcategory->attributes()
@@ -344,55 +319,46 @@ class ProductAttributeService
             ->get();
 
         $missingAttributes = $requiredAttributes->filter(function ($attribute) use ($product) {
-            return !$product->attributeValues()
+            return !DB::table('product_attribute_values')
+                ->where('product_id', $product->id)
                 ->where('attribute_id', $attribute->id)
                 ->exists();
         });
 
         if ($missingAttributes->isNotEmpty()) {
             throw new \InvalidArgumentException(
-                'Missing required attributes: ' .
-                $missingAttributes->pluck('name')->implode(', ')
+                'Missing required attributes: ' . $missingAttributes->pluck('name')->implode(', ')
             );
         }
     }
 
-    /**
-     * Handle variant generation for variant-generating attributes
-     */
+    // ===== VARIANT GENERATION =====
+
     protected function handleVariantGeneration(Product $product): void
     {
-        $variantAttributes = $product->attributeValues()
-            ->whereHas('attribute', function ($query) {
-                $query->where('is_variant_generator', true);
-            })
+        $variantAttributes = DB::table('product_attribute_values as pav')
+            ->join('attributes as a', 'a.id', '=', 'pav.attribute_id')
+            ->where('pav.product_id', $product->id)
+            ->where('a.is_variant_generator', true)
             ->get()
             ->groupBy('attribute_id');
 
-        if ($variantAttributes->isEmpty()) {
-            return;
-        }
+        if ($variantAttributes->isEmpty()) return;
 
-        // Clear existing variants
         $product->variants()->delete();
 
-        // Generate new variants
         $combinations = $this->generateAttributeCombinations($variantAttributes);
         foreach ($combinations as $combination) {
             $product->variants()->create([
-                'name' => $this->generateVariantName($combination),
-                'price' => $product->price
+                'name'  => $this->generateVariantName($combination),
+                'price' => $product->price,
             ]);
         }
     }
 
-    /**
-     * Generate attribute combinations for variants
-     */
     protected function generateAttributeCombinations($groupedAttributes): array
     {
         $result = [[]];
-
         foreach ($groupedAttributes as $attributeId => $values) {
             $temp = [];
             foreach ($result as $existing) {
@@ -402,156 +368,21 @@ class ProductAttributeService
             }
             $result = $temp;
         }
-
         return $result;
     }
 
-    /**
-     * Generate variant name from combination of attributes
-     */
     protected function generateVariantName(array $combination): string
     {
-        return collect($combination)
-            ->map(fn($value) => $value->name)
-            ->implode(' - ');
+        return collect($combination)->map(fn($v) => $v->name ?? $v->custom_value ?? '')->implode(' - ');
     }
 
-
-
-
-
-
-
-    /**
-     * Validate attribute values for a subcategory
-     */
-    protected function validateAttributeValues(array $attributes, Subcategory $subcategory): array
-    {
-        // Get all attributes that belong to this subcategory
-        $subcategoryAttributes = $subcategory->attributes()->pluck('attributes.id')->toArray();
-
-        if (empty($subcategoryAttributes)) {
-            $error = 'No attributes found for subcategory ID: ' . $subcategory->id;
-
-            // Dispatch validation failed event
-            event(new ValidationFailed(
-                null, // No product context available
-                'attribute_validation',
-                ['message' => $error],
-                ['subcategory_id' => $subcategory->id]
-            ));
-
-            throw new \InvalidArgumentException($error);
-        }
-
-        // Get all allowed values for this subcategory with their attributes
-        $allowedValues = $subcategory->attributes()
-            ->select('attributes.*') // Explicitly select all columns from attributes table
-            ->with(['values' => function($query) {
-                $query->select('attribute_values.*'); // Explicitly select all columns from attribute_values table
-            }])
-            ->get()
-            ->mapWithKeys(function($attribute) {
-                return [$attribute->id => $attribute->values->pluck('id')->toArray()];
-            })
-            ->toArray();
-
-        if (empty($allowedValues)) {
-            throw new \InvalidArgumentException('No allowed values found for subcategory ID: ' . $subcategory->id);
-        }
-
-        // Track used attributes to ensure no duplicates
-        $usedAttributes = [];
-
-        // Validate each attribute value
-        foreach ($attributes as $attributeData) {
-            if (!isset($attributeData['attribute_id'], $attributeData['value_id'])) {
-                throw new \InvalidArgumentException('Each attribute must contain attribute_id and value_id');
-            }
-
-            $attributeId = $attributeData['attribute_id'];
-            $valueId = $attributeData['value_id'];
-
-            // Check for duplicate attributes
-            if (in_array($attributeId, $usedAttributes)) {
-                throw new \InvalidArgumentException('Duplicate attribute ID: ' . $attributeId . '. Only one value per attribute is allowed.');
-            }
-
-            // Check if attribute exists in subcategory
-            if (!in_array($attributeId, $subcategoryAttributes)) {
-                $error = 'Attribute ID: ' . $attributeId . ' does not belong to subcategory ID: ' . $subcategory->id;
-
-                // Dispatch validation failed event
-                event(new ValidationFailed(
-                    isset($product) ? $product : null,
-                    'attribute_validation',
-                    ['message' => $error],
-                    [
-                        'subcategory_id' => $subcategory->id,
-                        'attribute_id' => $attributeId
-                    ]
-                ));
-
-                throw new \InvalidArgumentException($error);
-            }
-
-            // Get the attribute details
-            try {
-                $attribute = $this->findAttributeById($attributeId, $subcategory);
-            } catch (\Exception $e) {
-                Log::error('Error finding attribute', [
-                    'attribute_id' => $attributeId,
-                    'subcategory_id' => $subcategory->id,
-                    'error' => $e->getMessage()
-                ]);
-                throw new \InvalidArgumentException('Error finding attribute ID: ' . $attributeId . ' - ' . $e->getMessage());
-            }
-
-            // Check if value is allowed for this attribute
-            if (!isset($allowedValues[$attributeId]) || !in_array($valueId, $allowedValues[$attributeId])) {
-                throw new \InvalidArgumentException('Invalid value ID: ' . $valueId . ' for attribute: ' . $attribute->name . ' in subcategory: ' . $subcategory->name);
-            }
-
-            $usedAttributes[] = $attributeId;
-
-            // Log successful validation
-            Log::info('Validated attribute value', [
-                'subcategory_id' => $subcategory->id,
-                'subcategory_name' => $subcategory->name,
-                'attribute_id' => $attributeId,
-                'attribute_name' => $attribute->name,
-                'value_id' => $valueId
-            ]);
-        }
-
-        return $attributes;
-    }
-
-    /**
-     * Sync product attributes from its subcategory
-     */
-    public function syncProductAttributes(Product $product)
-    {
-        return DB::transaction(function () use ($product) {
-            return $product->syncAttributesFromSubcategory();
-        });
-    }
-
-    /**
-     * Update attribute values for a product
-     */
-    public function updateAttributeValues(Product $product, array $attributeValues)
-    {
-        return DB::transaction(function () use ($product, $attributeValues) {
-            return $product->setAttributeValues($attributeValues);
-        });
-    }
+    // ===== FINDER HELPERS =====
 
     protected function findAttributeById(int $attributeId, Subcategory $subcategory)
     {
         $attribute = $subcategory->attributes()
             ->where('attributes.id', $attributeId)
-            ->select('attributes.*') // Explicitly select all columns from attributes table
+            ->select('attributes.*')
             ->first();
 
         if (!$attribute) {
@@ -564,9 +395,7 @@ class ProductAttributeService
     protected function findAttributeValueById(int $valueId, $attribute, Subcategory $subcategory)
     {
         $value = $attribute->values()
-            ->whereHas('subcategories', function ($query) use ($subcategory) {
-                $query->where('subcategories.id', $subcategory->id);
-            })
+            ->whereHas('subcategories', fn($q) => $q->where('subcategories.id', $subcategory->id))
             ->where('id', $valueId)
             ->first();
 
@@ -577,87 +406,5 @@ class ProductAttributeService
         }
 
         return $value;
-    }
-
-    public function attachAttributeValues(Product $product, array $attributes): void
-    {
-        try {
-            DB::beginTransaction();
-
-            // Validate and transform the attributes
-            $validatedAttributes = $this->validateAttributeValues($attributes, $product->subcategory);
-
-            // Get existing attribute IDs for this product
-            $existingAttributeMap = $product->attributeValues()
-                ->get()
-                ->mapWithKeys(function($value) {
-                    return [$value->attribute_id => $value->id];
-                })
-                ->toArray();
-
-            // Process each attribute value
-            foreach ($validatedAttributes as $attribute) {
-                $attributeId = $attribute['attribute_id'];
-                $valueId = $attribute['value_id'];
-
-                // Check if this attribute already exists for the product
-                if (isset($existingAttributeMap[$attributeId])) {
-                    $currentValueId = $existingAttributeMap[$attributeId];
-
-                    // Only update if the value is different
-                    if ($currentValueId != $valueId) {
-                        // Update the existing attribute value
-                        $product->attributeValues()
-                            ->where('attribute_id', $attributeId)
-                            ->delete();
-                        $product->attributeValues()->attach($valueId);
-
-                        Log::info('Updated existing attribute value', [
-                            'product_id' => $product->id,
-                            'attribute_id' => $attributeId,
-                            'old_value_id' => $currentValueId,
-                            'new_value_id' => $valueId
-                        ]);
-                    } else {
-                        Log::info('Attribute value unchanged, skipping update', [
-                            'product_id' => $product->id,
-                            'attribute_id' => $attributeId,
-                            'value_id' => $valueId
-                        ]);
-                    }
-                } else {
-                    // Add new attribute value
-                    $product->attributeValues()->attach($valueId);
-
-                    Log::info('Attached new attribute value', [
-                        'product_id' => $product->id,
-                        'attribute_id' => $attributeId,
-                        'value_id' => $valueId
-                    ]);
-                }
-            }
-
-            // Check required attributes after changes
-            $this->validateRequiredAttributes($product);
-
-            // Handle variant generation if needed
-            $this->handleVariantGeneration($product);
-
-            DB::commit();
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error('Error attaching product attributes', [
-                'product_id' => $product->id,
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString()
-            ]);
-            throw $e;
-        }
-    }
-
-    protected function syncAttributeValues(Product $product, array $attributes): void
-    {
-        $valueIds = collect($attributes)->pluck('value_id')->toArray();
-        $product->attributeValues()->sync($valueIds);
     }
 }

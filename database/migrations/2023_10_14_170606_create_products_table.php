@@ -6,9 +6,6 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
         Schema::create('products', function (Blueprint $table) {
@@ -19,7 +16,7 @@ return new class extends Migration
             $table->decimal('price', 8, 2);
             $table->foreignId('user_id')->constrained()->onDelete('cascade');
             $table->foreignId('subcategory_id')->constrained()->onDelete('cascade');
-            $table->foreignId('location_id')->nullable()->constrained()->onDelete('set null');
+            // location_id removed — room tagging is now many-to-many via product_locations
             $table->boolean('is_active')->default(true);
             $table->enum('status', ['draft', 'active', 'paused', 'denied', 'out_of_stock'])->default('draft');
             $table->text('denial_reason')->nullable();
@@ -37,19 +34,27 @@ return new class extends Migration
 
             $table->timestamps();
 
-            // Add performance indexes
             $table->index('subcategory_id', 'idx_product_subcategory');
             $table->index('status', 'idx_products_status');
             $table->index('is_featured', 'idx_products_featured');
             $table->index('stock_quantity', 'idx_products_stock');
         });
+
+        // Many-to-many: a product can be tagged to multiple rooms
+        Schema::create('product_locations', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('product_id')->constrained()->onDelete('cascade');
+            $table->foreignId('location_id')->constrained()->onDelete('cascade');
+            $table->timestamps();
+
+            $table->unique(['product_id', 'location_id'], 'uq_product_location');
+            $table->index(['product_id', 'location_id'], 'idx_product_locations_lookup');
+        });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
+        Schema::dropIfExists('product_locations');
         Schema::dropIfExists('products');
     }
 };

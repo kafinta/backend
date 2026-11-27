@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Http\Controllers;
+
 use App\Models\Subcategory;
 use App\Models\Category;
 use App\Models\Location;
@@ -8,46 +9,48 @@ use App\Models\Attribute;
 use App\Models\AttributeValue;
 use App\Http\Resources\AttributeResource;
 use App\Http\Resources\SubcategoryResource;
-use App\Http\Controllers\Controller;
 use App\Http\Controllers\ImprovedController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
-
 class SubcategoryController extends ImprovedController
 {
+    /**
+     * List subcategories.
+     *
+     * Accepts:
+     *   category_id  — narrows to subcategories within that category (supported)
+     *   location_id  — DEPRECATED; has no effect on results. Use GET /products?location_id= instead.
+     */
     public function index(Request $request)
     {
-        $query = Subcategory::with(['locations', 'category']); // Eager load locations and category
-
+        $query        = Subcategory::with(['category']);
         $categoryName = null;
-        $locationName = null;
+        $meta         = [];
 
-        // Filter by category if provided
         if ($request->has('category_id')) {
             $query->where('category_id', $request->input('category_id'));
-            $category = Category::find($request->input('category_id'));
-            $categoryName = $category ? $category->name : null; // Get category name
+            $category     = Category::find($request->input('category_id'));
+            $categoryName = $category ? $category->name : null;
         }
 
-        // Filter by locations if provided
+        // location_id on this endpoint is deprecated — it no longer gates results
         if ($request->has('location_id')) {
-            $query->whereHas('locations', function ($q) use ($request) {
-                $q->where('location_id', $request->input('location_id'));
-            });
-            $location = Location::find($request->input('location_id'));
-            $locationName = $location ? $location->name : null; // Get location name
+            $meta['deprecated'] = 'The location_id filter on /subcategories is deprecated and has no effect. '
+                . 'To browse products by room, use GET /products?location_id={id} or GET /locations/{id}/products.';
         }
 
         $subcategories = $query->get();
 
-        // Format the response to include the filtered category and location names
         $data = [
-            'category' => $categoryName,
-            'location' => $locationName,
-            'subcategories' => SubcategoryResource::collection($subcategories)
+            'category'      => $categoryName,
+            'subcategories' => SubcategoryResource::collection($subcategories),
         ];
+
+        if (!empty($meta)) {
+            $data['meta'] = $meta;
+        }
 
         return $this->respondWithSuccess('Subcategories fetched successfully', 200, $data);
     }
@@ -55,6 +58,7 @@ class SubcategoryController extends ImprovedController
     public function show($id)
     {
         try {
+            // include locations on show for admin/editorial use
             $subcategory = Subcategory::with(['attributes.values', 'category', 'locations'])->findOrFail($id);
             return $this->respondWithSuccess('Subcategory fetched successfully', 200, new SubcategoryResource($subcategory));
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
@@ -71,41 +75,48 @@ class SubcategoryController extends ImprovedController
         return $this->respondWithSuccess('Subcategory fetched successfully', 200, new SubcategoryResource($subcategory));
     }
 
+    /**
+     * @deprecated The location slug parameter is a no-op.
+     *   Use GET /subcategories?category_id= for category filtering,
+     *   and GET /products?location_id= for room-based product browsing.
+     */
     public function filterByCategoryAndLocation(Request $request)
     {
         $categorySlug = $request->query('category');
-        $locationSlug = $request->query('location');
-        $query = Subcategory::query()->with(['locations', 'category']);
+        $query        = Subcategory::query()->with(['category']);
+
         if ($categorySlug) {
-            $query->whereHas('category', function ($q) use ($categorySlug) {
-                $q->where('slug', $categorySlug);
-            });
+            $query->whereHas('category', fn($q) => $q->where('slug', $categorySlug));
         }
-        if ($locationSlug) {
-            $query->whereHas('locations', function ($q) use ($locationSlug) {
-                $q->where('slug', $locationSlug);
-            });
-        }
+
+        // location slug is intentionally ignored — room is no longer a subcategory gate
         $subcategories = $query->get();
-        return $this->respondWithSuccess('Subcategories fetched successfully', 200, SubcategoryResource::collection($subcategories));
+
+        return $this->respondWithSuccess('Subcategories fetched successfully', 200, [
+            'subcategories' => SubcategoryResource::collection($subcategories),
+            'meta'          => [
+                'deprecated' => 'The location parameter on this endpoint is deprecated and ignored. '
+                    . 'Use GET /products?location_id= for room-based browsing.',
+            ],
+        ]);
     }
 
     public function store(Request $request)
     {
         try {
             $validatedData = $request->validate([
-                'name' => 'required|string|unique:subcategories|max:255',
+                'name'       => 'required|string|unique:subcategories|max:255',
                 'image_path' => 'nullable|image|mimes:jpeg,png,jpg,gif,svg|max:2048',
-                'category_id' => 'required|exists:categories,id'
+                'category_id'=> 'required|exists:categories,id',
             ]);
         } catch (\Illuminate\Validation\ValidationException $validator) {
             return $this->validationFailedResponse($validator);
         }
 
         if ($request->hasFile('image_path')) {
-            $image = $request->file('image_path');
+            $image     = $request->file('image_path');
             $imageName = time() . '_' . uniqid() . '.' . $image->getClientOriginalExtension();
-            $path = $image->storeAs('subcategories', $imageName);
+            $path      = $image->storeAs('subcategories', $imageName);
 
             if (!$path) {
                 return $this->respondWithError('Image upload failed', 500);
@@ -113,14 +124,19 @@ class SubcategoryController extends ImprovedController
 
             $validatedData['image_path'] = '/storage/subcategories/' . $imageName;
         }
+
         $subcategory = Subcategory::create($validatedData);
 
-        // Attach locations if provided
+        // locations attachment is still supported as editorial metadata
         if ($request->has('locations')) {
             $subcategory->locations()->attach($request->input('locations'));
         }
 
-        return $this->respondWithSuccess('Subcategory created successfully', 201, new SubcategoryResource($subcategory->load(['category', 'locations'])));
+        return $this->respondWithSuccess(
+            'Subcategory created successfully',
+            201,
+            new SubcategoryResource($subcategory->load(['category', 'locations']))
+        );
     }
 
     public function update(Request $request, $id)
@@ -129,19 +145,17 @@ class SubcategoryController extends ImprovedController
 
         try {
             $validatedData = $request->validate([
-                'name' => 'sometimes|string|unique:subcategories,name,'.$subcategory->id.'|max:255',
-                'image_path' => 'sometimes|image|mimes:jpeg,png,jpg,gif,svg|max:2048',
+                'name'        => 'sometimes|string|unique:subcategories,name,' . $subcategory->id . '|max:255',
+                'image_path'  => 'sometimes|image|mimes:jpeg,png,jpg,gif,svg|max:2048',
                 'category_id' => 'sometimes|exists:categories,id',
-                'locations' => 'sometimes|array',
-                'locations.*' => 'integer|exists:locations,id'
+                'locations'   => 'sometimes|array',
+                'locations.*' => 'integer|exists:locations,id',
             ]);
         } catch (\Illuminate\Validation\ValidationException $validator) {
             return $this->validationFailedResponse($validator);
         }
 
-        // Handle image upload if a new image is provided
         if ($request->hasFile('image_path')) {
-            // Delete the old image if it exists
             if ($subcategory->image_path) {
                 $oldImagePath = public_path($subcategory->image_path);
                 if (file_exists($oldImagePath)) {
@@ -149,35 +163,33 @@ class SubcategoryController extends ImprovedController
                 }
             }
 
-            // Store the new image
-            $image = $request->file('image_path');
+            $image     = $request->file('image_path');
             $imageName = time() . '_' . uniqid() . '.' . $image->getClientOriginalExtension();
-            $validatedData['image_path'] = '/storage/subcategories/' . $imageName; // Set the new image path
-
-            // Save the new image to the storage
+            $validatedData['image_path'] = '/storage/subcategories/' . $imageName;
             $image->storeAs('subcategories', $imageName);
         }
 
-        // Update the subcategory with the validated data
         $subcategory->update($validatedData);
 
-        // Update locations if provided
         if ($request->has('locations')) {
-            $subcategory->locations()->sync($request->input('locations')); // Sync locations
+            $subcategory->locations()->sync($request->input('locations'));
         }
 
-        return $this->respondWithSuccess('Subcategory updated successfully', 200, new SubcategoryResource($subcategory->load(['category', 'locations'])));
+        return $this->respondWithSuccess(
+            'Subcategory updated successfully',
+            200,
+            new SubcategoryResource($subcategory->load(['category', 'locations']))
+        );
     }
 
     public function destroy($id)
     {
         $subcategory = Subcategory::findOrFail($id);
 
-        // Delete the associated image if it exists
         if ($subcategory->image_path) {
             $oldImagePath = public_path($subcategory->image_path);
             if (file_exists($oldImagePath)) {
-                unlink($oldImagePath); // Delete the file from the public/categories folder
+                unlink($oldImagePath);
             }
         }
 
@@ -185,11 +197,8 @@ class SubcategoryController extends ImprovedController
         return $this->respondWithSuccess('Subcategory deleted successfully', 200);
     }
 
-
-
-
     protected function validationFailedResponse($validator)
     {
-        return $this->respondWithError($validator->errors(), 422, );
+        return $this->respondWithError($validator->errors(), 422);
     }
 }

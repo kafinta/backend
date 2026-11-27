@@ -70,7 +70,7 @@ class ProductService
                 }]);
             } else {
                 // For detailed view, load all relationships
-                $query->with(['subcategory.category', 'images', 'attributeValues.attribute', 'user.seller'])
+                $query->with(['subcategory.category', 'images', 'locations', 'attributeValues.attribute', 'user.seller'])
                       ->withCount(['reviews as active_reviews_count' => function($query) {
                           $query->where('status', 'active');
                       }]);
@@ -120,7 +120,18 @@ class ProductService
             }
 
             if (isset($filters['location_id']) && !empty($filters['location_id'])) {
-                $query->where('location_id', $filters['location_id']);
+                $locationIds = is_array($filters['location_id'])
+                    ? $filters['location_id']
+                    : [$filters['location_id']];
+                $query->whereHas('locations', function ($q) use ($locationIds) {
+                    $q->whereIn('locations.id', $locationIds);
+                });
+            }
+
+            if (isset($filters['category_id']) && !empty($filters['category_id'])) {
+                $query->whereHas('subcategory', function ($q) use ($filters) {
+                    $q->where('category_id', $filters['category_id']);
+                });
             }
 
 
@@ -148,15 +159,32 @@ class ProductService
                 }
             }
 
-            // Apply attribute filtering
+            // Apply attribute filtering (option values + number/text ranges)
             if (isset($filters['attributes']) && is_array($filters['attributes']) && !empty($filters['attributes'])) {
-                $attributeGroups = $this->resolveAttributeValueGroups($filters['attributes']);
-                if (empty($attributeGroups)) {
+                $resolved = $this->resolveAttributeFilters($filters['attributes']);
+
+                // Block requests that explicitly name an attribute but resolve to nothing
+                if (empty($resolved['groups']) && empty($resolved['customRanges'])) {
                     $query->whereRaw('0 = 1');
                 } else {
-                    foreach ($attributeGroups as $attributeValueIds) {
-                        $query->whereHas('attributeValues', function($q) use ($attributeValueIds) {
+                    // Option-type: each group is an OR within that attribute, ANDed across attributes
+                    foreach ($resolved['groups'] as $attributeValueIds) {
+                        $query->whereHas('attributeValues', function ($q) use ($attributeValueIds) {
                             $q->whereIn('attribute_value_id', $attributeValueIds);
+                        });
+                    }
+
+                    // Number/text: range filter on the custom_value pivot column
+                    foreach ($resolved['customRanges'] as $range) {
+                        $attributeId = $range['attribute_id'];
+                        $query->whereHas('attributeValues', function ($q) use ($attributeId, $range) {
+                            $q->where('attribute_id', $attributeId);
+                            if ($range['min'] !== null) {
+                                $q->whereRaw('CAST(custom_value AS DECIMAL(10,2)) >= ?', [$range['min']]);
+                            }
+                            if ($range['max'] !== null) {
+                                $q->whereRaw('CAST(custom_value AS DECIMAL(10,2)) <= ?', [$range['max']]);
+                            }
                         });
                     }
                 }
@@ -251,68 +279,95 @@ class ProductService
     /**
      * Resolve frontend attribute filters into attribute value ID groups.
      *
-     * Supports formats like attributes[Color]=Red and legacy numeric value arrays.
+     * Supports three input formats:
+     *   1. Stable ID keyed:    attributes[{attributeId}][]={valueId}
+     *   2. Name keyed:         attributes[Color][]=Red  (backward compat)
+     *   3. Range (number/text):attributes[{attributeId}][min]=100&attributes[{attributeId}][max]=300
+     *
+     * Returns two things:
+     *   'groups'       — for option-type attributes: [[valueId, ...], ...]
+     *   'customRanges' — for number/text attributes: [{attribute_id, min, max}, ...]
      */
-    private function resolveAttributeValueGroups(array $attributeFilters): array
+    private function resolveAttributeFilters(array $attributeFilters): array
     {
-        $groups = [];
+        $groups       = [];
+        $customRanges = [];
 
         foreach ($attributeFilters as $attributeKey => $attributeValue) {
+            // ── Numeric key: stable attribute_id ──────────────────────────────
             if (is_numeric($attributeKey)) {
-                $ids = [];
-                if (is_array($attributeValue)) {
-                    foreach ($attributeValue as $valueItem) {
-                        if (is_numeric($valueItem)) {
-                            $ids[] = (int)$valueItem;
-                        }
+                $attributeId = (int) $attributeKey;
+
+                // Range filter for number/text attributes
+                if (is_array($attributeValue) && (isset($attributeValue['min']) || isset($attributeValue['max']))) {
+                    $attribute = Attribute::find($attributeId);
+                    if ($attribute && $attribute->acceptsCustomValue()) {
+                        $customRanges[] = [
+                            'attribute_id' => $attributeId,
+                            'min'          => $attributeValue['min'] ?? null,
+                            'max'          => $attributeValue['max'] ?? null,
+                        ];
                     }
-                } elseif (is_numeric($attributeValue)) {
-                    $ids[] = (int)$attributeValue;
+                    continue;
                 }
 
+                // Option value IDs
+                $ids = [];
+                if (is_array($attributeValue)) {
+                    foreach ($attributeValue as $v) {
+                        if (is_numeric($v)) $ids[] = (int) $v;
+                    }
+                } elseif (is_numeric($attributeValue)) {
+                    $ids[] = (int) $attributeValue;
+                }
                 if (!empty($ids)) {
                     $groups[] = $ids;
                 }
-
                 continue;
             }
 
+            // ── String key: name-based lookup (backward compat) ───────────────
             $attribute = Attribute::where('slug', Str::slug($attributeKey))
                 ->orWhere('name', $attributeKey)
                 ->first();
 
             if (!$attribute) {
-                return [];
+                return ['groups' => [], 'customRanges' => []];
             }
 
             $valueItems = is_array($attributeValue) ? $attributeValue : [$attributeValue];
-            $ids = [];
+            $ids        = [];
 
             foreach ($valueItems as $valueItem) {
                 if (is_numeric($valueItem)) {
-                    $ids[] = (int)$valueItem;
+                    $ids[] = (int) $valueItem;
                     continue;
                 }
 
-                $attributeValueModel = AttributeValue::where('attribute_id', $attribute->id)
-                    ->where(function ($query) use ($valueItem) {
-                        $query->where('slug', Str::slug($valueItem))
-                              ->orWhere('name', $valueItem);
+                $valueModel = AttributeValue::where('attribute_id', $attribute->id)
+                    ->where(function ($q) use ($valueItem) {
+                        $q->where('slug', Str::slug($valueItem))->orWhere('name', $valueItem);
                     })->first();
 
-                if ($attributeValueModel) {
-                    $ids[] = $attributeValueModel->id;
-                }
+                if ($valueModel) $ids[] = $valueModel->id;
             }
 
             if (empty($ids)) {
-                return [];
+                return ['groups' => [], 'customRanges' => []];
             }
 
             $groups[] = $ids;
         }
 
-        return $groups;
+        return ['groups' => $groups, 'customRanges' => $customRanges];
+    }
+
+    /**
+     * @deprecated Use resolveAttributeFilters() instead.
+     */
+    private function resolveAttributeValueGroups(array $attributeFilters): array
+    {
+        return $this->resolveAttributeFilters($attributeFilters)['groups'];
     }
 
     public function createProduct(array $formData): array
@@ -339,12 +394,11 @@ class ProductService
 
             // Create product
             $product = Product::create([
-                'name' => $basicInfo['name'],
-                'description' => $basicInfo['description'],
-                'price' => $basicInfo['price'],
+                'name'           => $basicInfo['name'],
+                'description'    => $basicInfo['description'],
+                'price'          => $basicInfo['price'],
                 'subcategory_id' => $basicInfo['subcategory_id'],
-                'location_id' => $basicInfo['location_id'] ?? null,
-                'user_id' => auth()->id()
+                'user_id'        => auth()->id()
             ]);
 
             // Handle attributes if present
@@ -729,11 +783,10 @@ class ProductService
         }
 
         $updateData = array_filter([
-            'name' => $basicInfo['name'] ?? null,
-            'description' => $basicInfo['description'] ?? null,
-            'price' => $basicInfo['price'] ?? null,
+            'name'           => $basicInfo['name'] ?? null,
+            'description'    => $basicInfo['description'] ?? null,
+            'price'          => $basicInfo['price'] ?? null,
             'subcategory_id' => $basicInfo['subcategory_id'] ?? null,
-            'location_id' => $basicInfo['location_id'] ?? null
         ], fn($value) => !is_null($value));
 
         if (!empty($updateData)) {
@@ -1076,31 +1129,38 @@ class ProductService
         $metadata['available_locations'] = Location::orderBy('name')
             ->get(['id', 'name']);
 
-        // Get available attributes based on selected subcategories
+        // Build available attributes from selected subcategory or category context
+        $subcategoryIds = [];
         if (isset($filters['subcategory_id']) && !empty($filters['subcategory_id'])) {
             $subcategoryIds = is_array($filters['subcategory_id'])
                 ? $filters['subcategory_id']
                 : [$filters['subcategory_id']];
+        } elseif (isset($filters['category_id']) && !empty($filters['category_id'])) {
+            // Fall back to all subcategories for the category
+            $subcategoryIds = \App\Models\Subcategory::where('category_id', $filters['category_id'])
+                ->pluck('id')
+                ->toArray();
+        }
 
-            $metadata['available_attributes'] = Attribute::whereHas('subcategories', function($query) use ($subcategoryIds) {
-                $query->whereIn('subcategory_id', $subcategoryIds);
+        if (!empty($subcategoryIds)) {
+            $metadata['available_attributes'] = Attribute::whereHas('subcategories', function ($query) use ($subcategoryIds) {
+                $query->whereIn('subcategory_id', $subcategoryIds)
+                      ->wherePivot('is_filterable', true);
             })
-            ->with(['values' => function($query) {
-                $query->orderBy('name');
-            }])
+            ->with(['values' => fn($q) => $q->orderBy('name')])
+            ->orderBy('sort_order')
             ->orderBy('name')
             ->get()
-            ->map(function($attribute) {
+            ->map(function ($attribute) {
                 return [
-                    'id' => $attribute->id,
-                    'name' => $attribute->name,
-                    'values' => $attribute->values->map(function($value) {
-                        return [
-                            'id' => $value->id,
-                            'name' => $value->name,
-                            'representation' => $value->representation
-                        ];
-                    })
+                    'id'         => $attribute->id,
+                    'name'       => $attribute->name,
+                    'value_type' => $attribute->value_type,
+                    'values'     => $attribute->values->map(fn($v) => [
+                        'id'             => $v->id,
+                        'name'           => $v->name,
+                        'representation' => $v->representation,
+                    ]),
                 ];
             });
         }
@@ -1125,7 +1185,18 @@ class ProductService
         }
 
         if (isset($filters['location_id']) && !empty($filters['location_id'])) {
-            $priceQuery->where('location_id', $filters['location_id']);
+            $locationIds = is_array($filters['location_id'])
+                ? $filters['location_id']
+                : [$filters['location_id']];
+            $priceQuery->whereHas('locations', function ($q) use ($locationIds) {
+                $q->whereIn('locations.id', $locationIds);
+            });
+        }
+
+        if (isset($filters['category_id']) && !empty($filters['category_id'])) {
+            $priceQuery->whereHas('subcategory', function ($q) use ($filters) {
+                $q->where('category_id', $filters['category_id']);
+            });
         }
 
         $priceStats = $priceQuery->selectRaw('MIN(price) as min_price, MAX(price) as max_price')->first();

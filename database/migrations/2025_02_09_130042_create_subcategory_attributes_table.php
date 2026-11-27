@@ -6,9 +6,6 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
         Schema::create('subcategory_attributes', function (Blueprint $table) {
@@ -16,14 +13,13 @@ return new class extends Migration
             $table->foreignId('subcategory_id')->constrained()->onDelete('cascade');
             $table->foreignId('attribute_id')->constrained()->onDelete('cascade');
             $table->boolean('is_required')->default(false);
+            $table->boolean('is_filterable')->default(false);
             $table->integer('display_order')->default(0);
-            $table->integer('sort_order')->default(0); // Additional sorting within subcategory
-            $table->text('help_text')->nullable(); // Subcategory-specific help text
+            $table->integer('sort_order')->default(0);
+            $table->text('help_text')->nullable();
             $table->timestamps();
 
             $table->unique(['subcategory_id', 'attribute_id'], 'subcat_attr_unique');
-
-            // Add performance indexes
             $table->index(['subcategory_id', 'attribute_id'], 'idx_subcategory_attributes_lookup');
         });
 
@@ -38,9 +34,6 @@ return new class extends Migration
         });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
         Schema::dropIfExists('subcategory_attribute_values');
