@@ -1145,7 +1145,7 @@ class ProductService
         if (!empty($subcategoryIds)) {
             $metadata['available_attributes'] = Attribute::whereHas('subcategories', function ($query) use ($subcategoryIds) {
                 $query->whereIn('subcategory_id', $subcategoryIds)
-                      ->wherePivot('is_filterable', true);
+                      ->where('subcategory_attributes.is_filterable', true);
             })
             ->with(['values' => fn($q) => $q->orderBy('name')])
             ->orderBy('sort_order')
