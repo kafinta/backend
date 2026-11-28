@@ -17,6 +17,41 @@ Both axes work independently as browse and filter dimensions.
 
 ---
 
+## Room Browse Flow
+
+When a user picks a room, the intended experience is a grouped view — products organised by category — rather than a flat grid of unrelated items. A Living Room contains sofas, coffee tables, rugs, lamps, and mirrors; dumping them all in one unsorted list is unusable.
+
+### Recommended two-call pattern
+
+```
+1. GET /locations/{id}/categories
+     → returns categories that have active products in this room, with product counts
+     → use to render section headers and "See all →" links
+
+2. GET /locations/{id}/products?category_id={id}&per_page=6
+     → one call per visible category section to populate preview rows
+     → user clicking "See all →" navigates to that same URL with higher per_page
+```
+
+### Full room page example
+
+```
+Living Room
+  ├── Furniture  (12)   [Sofa card] [Coffee Table card] [Armchair card]  See all →
+  ├── Lighting   (5)    [Pendant card] [Floor Lamp card]                  See all →
+  └── Décor      (8)    [Rug card] [Mirror card] [Vase card]              See all →
+```
+
+The user can then:
+- Click **See all → Furniture in Living Room** → `GET /locations/1/products?category_id=1`
+- Apply a **price filter** → append `&min_price=100&max_price=500`
+- Apply an **attribute filter** → append `&attributes[4][]=10`
+- Switch to **category-first** at any point without losing the room context
+
+No second entry-point selection is required. The room page shows everything immediately; categories and attributes are refinements, not prerequisites.
+
+---
+
 ## What the Previous System Looked Like
 
 ### Browse path (forced sequence)
@@ -442,7 +477,33 @@ Rules:
 |---|---|---|
 | `GET` | `/api/categories/{id}/products` | Browse products by category. Accepts all `GET /products` params. |
 | `GET` | `/api/locations/{id}/products` | Browse products by room. Accepts all `GET /products` params. |
+| `GET` | `/api/locations/{id}/categories` | Categories that have active products in this room, with counts. |
 | `POST` | `/api/attributes/subcategory/{id}/attach` | Attach attributes to a subcategory with schema flags. Admin use. |
+
+#### `GET /locations/{id}/categories`
+
+Returns only categories that have at least one active product tagged to this room, ordered alphabetically, each with a `product_count`. Use this to build section headers on a room page before fetching per-category product rows.
+
+```json
+GET /api/locations/1/categories
+
+{
+  "success": true,
+  "data": {
+    "location": {
+      "id": 1,
+      "name": "Living Room",
+      "slug": "living-room",
+      "image_path": "/storage/locations/living-room.jpg"
+    },
+    "categories": [
+      { "id": 1, "name": "Décor",      "slug": "decor",      "image_path": "...", "product_count": 8  },
+      { "id": 2, "name": "Furniture",  "slug": "furniture",  "image_path": "...", "product_count": 12 },
+      { "id": 3, "name": "Lighting",   "slug": "lighting",   "image_path": "...", "product_count": 5  }
+    ]
+  }
+}
+```
 
 #### `POST /attributes/subcategory/{id}/attach`
 
@@ -488,6 +549,7 @@ The following are identical to the previous system and require no frontend chang
 
 Use this to audit existing code before merging.
 
+- [ ] **Room page** — use `GET /locations/{id}/categories` to build section headers, then `GET /locations/{id}/products?category_id={id}` per section for product rows
 - [ ] **Product detail pages** — rename `product.location` → `product.locations` (now an array)
 - [ ] **Product list cards** — rename `product.location` → `product.locations[0]?.name` or render all
 - [ ] **Seller create product form** — rename field `location_id` → `location_ids[]` (multi-select)

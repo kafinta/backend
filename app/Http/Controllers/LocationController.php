@@ -114,6 +114,77 @@ class LocationController extends ImprovedController
 
 
 
+    /**
+     * Return the categories that have at least one active product tagged to this location,
+     * along with a product count per category. Used to build grouped room pages.
+     *
+     * GET /locations/{id}/categories
+     */
+    public function categoriesForLocation($id)
+    {
+        $location = \App\Models\Location::find($id);
+        if (!$location) {
+            return $this->respondWithError('Location not found', 404);
+        }
+
+        $categories = \App\Models\Category::whereHas('subcategories.products', function ($q) use ($id) {
+                $q->where('status', 'active')
+                  ->whereHas('locations', function ($q) use ($id) {
+                      $q->where('locations.id', $id);
+                  });
+            })
+            ->withCount(['subcategories as product_count' => function ($q) use ($id) {
+                // count the active products in this location across all subcategories of this category
+                $q->whereHas('products', function ($q) use ($id) {
+                    $q->where('status', 'active')
+                      ->whereHas('locations', function ($q) use ($id) {
+                          $q->where('locations.id', $id);
+                      });
+                });
+            }])
+            ->orderBy('name')
+            ->get(['id', 'name', 'slug', 'image_path']);
+
+        // The withCount above counts subcategories, not products directly — recalculate correctly
+        $categories = \App\Models\Category::select('id', 'name', 'slug', 'image_path')
+            ->whereHas('subcategories.products', function ($q) use ($id) {
+                $q->where('status', 'active')
+                  ->whereHas('locations', fn($q) => $q->where('locations.id', $id));
+            })
+            ->orderBy('name')
+            ->get()
+            ->map(function ($category) use ($id) {
+                $count = \App\Models\Product::where('status', 'active')
+                    ->whereHas('locations', fn($q) => $q->where('locations.id', $id))
+                    ->whereHas('subcategory', fn($q) => $q->where('category_id', $category->id))
+                    ->count();
+
+                return [
+                    'id'          => $category->id,
+                    'name'        => $category->name,
+                    'slug'        => $category->slug,
+                    'image_path'  => $category->image_path,
+                    'product_count' => $count,
+                ];
+            })
+            ->filter(fn($c) => $c['product_count'] > 0)
+            ->values();
+
+        return $this->respondWithSuccess(
+            'Categories for location retrieved successfully',
+            200,
+            [
+                'location'   => [
+                    'id'         => $location->id,
+                    'name'       => $location->name,
+                    'slug'       => $location->slug,
+                    'image_path' => $location->image_path,
+                ],
+                'categories' => $categories,
+            ]
+        );
+    }
+
     protected function validationFailedResponse($validator)
     {
         return $this->respondWithError($validator->errors(), 422, );

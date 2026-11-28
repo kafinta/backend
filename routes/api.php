@@ -412,11 +412,16 @@ Route::middleware('auth:sanctum')->group(function () {
 // Category-first browse: GET /categories/{id}/products?subcategory_id=&location_id=&...
 Route::get('/categories/{categoryId}/products', function (\Illuminate\Http\Request $request, $categoryId) {
     $request->merge(['category_id' => $categoryId]);
-    return app()->call([ProductController::class, 'index'], ['request' => $request]);
+    return app(\App\Http\Controllers\ProductController::class)->index($request);
 })->name('categories.products');
 
 // Room-first browse: GET /locations/{id}/products?category_id=&subcategory_id=&...
 Route::get('/locations/{locationId}/products', function (\Illuminate\Http\Request $request, $locationId) {
     $request->merge(['location_id' => $locationId]);
-    return app()->call([ProductController::class, 'index'], ['request' => $request]);
+    return app(\App\Http\Controllers\ProductController::class)->index($request);
 })->name('locations.products');
+
+// Categories active in a room (for grouped room pages)
+// GET /locations/{id}/categories → [{ id, name, slug, image_path, product_count }]
+Route::get('/locations/{locationId}/categories', [LocationController::class, 'categoriesForLocation'])
+     ->name('locations.categories');
