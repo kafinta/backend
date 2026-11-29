@@ -55,47 +55,50 @@ Route::middleware(['throttle:6,1'])->group(function () {
 
 // OAuth Routes (Public)
 Route::middleware(['throttle:10,1'])->prefix('auth')->group(function () {
-    // Test route to verify Socialite is working
-    Route::get('/test-socialite', function () {
-        try {
-            $providers = ['google', 'facebook', 'apple'];
-            return response()->json([
-                'success' => true,
-                'message' => 'Socialite is working',
-                'data' => [
-                    'socialite_class_exists' => class_exists(\Laravel\Socialite\Facades\Socialite::class),
-                    'supported_providers' => $providers
-                ]
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Socialite error: ' . $e->getMessage()
-            ]);
-        }
-    });
+    // Development-only diagnostics; not routed outside the local environment.
+    if (app()->environment('local')) {
+        // Test route to verify Socialite is working
+        Route::get('/test-socialite', function () {
+            try {
+                $providers = ['google', 'facebook', 'apple'];
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Socialite is working',
+                    'data' => [
+                        'socialite_class_exists' => class_exists(\Laravel\Socialite\Facades\Socialite::class),
+                        'supported_providers' => $providers
+                    ]
+                ]);
+            } catch (\Exception $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Socialite error: ' . $e->getMessage()
+                ]);
+            }
+        });
 
-    // Test route to verify Google OAuth configuration
-    Route::get('/test-google-config', function () {
-        try {
-            $config = config('services.google');
-            return response()->json([
-                'success' => true,
-                'message' => 'Google OAuth configuration',
-                'data' => [
-                    'client_id_set' => !empty($config['client_id']),
-                    'client_secret_set' => !empty($config['client_secret']),
-                    'redirect_uri' => $config['redirect'],
-                    'can_create_driver' => true
-                ]
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Google OAuth config error: ' . $e->getMessage()
-            ]);
-        }
-    });
+        // Test route to verify Google OAuth configuration
+        Route::get('/test-google-config', function () {
+            try {
+                $config = config('services.google');
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Google OAuth configuration',
+                    'data' => [
+                        'client_id_set' => !empty($config['client_id']),
+                        'client_secret_set' => !empty($config['client_secret']),
+                        'redirect_uri' => $config['redirect'],
+                        'can_create_driver' => true
+                    ]
+                ]);
+            } catch (\Exception $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Google OAuth config error: ' . $e->getMessage()
+                ]);
+            }
+        });
+    }
 
     // Get supported OAuth providers
     Route::get('/providers', [SocialAuthController::class, 'getSupportedProviders'])->name('oauth.providers');
@@ -132,12 +135,14 @@ Route::middleware(['auth:sanctum,web'])->prefix('2fa')->group(function () {
 
 
 // Verification Token Routes (Development Only)
-Route::prefix('verification-tokens')->group(function () {
-    Route::get('/', [VerificationTokenController::class, 'index'])->name('verification-tokens.index');
-    Route::get('/{token}', [VerificationTokenController::class, 'show'])->name('verification-tokens.show');
-    Route::delete('/{token}', [VerificationTokenController::class, 'destroy'])->name('verification-tokens.destroy');
-    Route::delete('/', [VerificationTokenController::class, 'destroyAll'])->name('verification-tokens.destroy-all');
-});
+if (app()->environment('local')) {
+    Route::prefix('verification-tokens')->group(function () {
+        Route::get('/', [VerificationTokenController::class, 'index'])->name('verification-tokens.index');
+        Route::get('/{token}', [VerificationTokenController::class, 'show'])->name('verification-tokens.show');
+        Route::delete('/{token}', [VerificationTokenController::class, 'destroy'])->name('verification-tokens.destroy');
+        Route::delete('/', [VerificationTokenController::class, 'destroyAll'])->name('verification-tokens.destroy-all');
+    });
+}
 
 
 
