@@ -187,7 +187,9 @@ class SellerController extends ImprovedController
                 foreach ($files as $file) {
                     $documentPath = $this->fileService->uploadFile(
                         $file,
-                        'seller-documents'
+                        'seller-documents',
+                        null,
+                        'local'
                     );
 
                     if (!$documentPath) {
@@ -549,18 +551,15 @@ class SellerController extends ImprovedController
                 return $this->respondWithError('No document found', 404);
             }
 
-            // Get file info using the FileService
-            $fileInfo = $this->fileService->getFileInfo($seller->id_document);
+            // Identity documents are stored on the private disk; tolerate legacy /storage/ paths
+            $path = ltrim(str_replace('/storage/', '', $seller->id_document), '/');
 
-            if (!$fileInfo) {
+            if (!Storage::disk('local')->exists($path)) {
                 return $this->respondWithError('Document file not found', 404);
             }
 
-            // Get the path without /storage/ prefix for proper file access
-            $path = str_replace('/storage/', '', $seller->id_document);
-
-            // Get file mime type from file info
-            $mimeType = $fileInfo['mime_type'];
+            // Get file mime type from the private disk
+            $mimeType = Storage::disk('local')->mimeType($path) ?: 'application/octet-stream';
 
             // Generate a clean filename for download
             $filename = sprintf(
@@ -570,8 +569,8 @@ class SellerController extends ImprovedController
                 pathinfo($path, PATHINFO_EXTENSION)
             );
 
-            // Return file download response
-            return Storage::disk('public')->download(
+            // Return file download response from the private disk
+            return Storage::disk('local')->download(
                 $path,
                 $filename,
                 ['Content-Type' => $mimeType]
