@@ -21,6 +21,7 @@ return new class extends Migration
             $table->decimal('shipping_cost', 10, 2)->default(0);
             $table->string('shipping_method')->default('standard');
             $table->decimal('total', 10, 2);
+            $table->char('currency', 3)->default('NGN');
 
             // Shipping information
             $table->string('shipping_name');
