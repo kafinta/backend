@@ -146,14 +146,25 @@ if (app()->environment('local')) {
 
 
 
-// Public Resource Routes
+// Public Resource Routes (reads)
 Route::apiResources([
     'categories' => CategoryController::class,
     'locations' => LocationController::class,
     'subcategories' => SubcategoryController::class,
     'attributes' => AttributeController::class,
     'attributes.values' => AttributeValueController::class,
-]);
+], ['only' => ['index', 'show']]);
+
+// Catalogue writes require an authenticated admin
+Route::middleware(['auth:sanctum', 'role:admin'])->group(function () {
+    Route::apiResources([
+        'categories' => CategoryController::class,
+        'locations' => LocationController::class,
+        'subcategories' => SubcategoryController::class,
+        'attributes' => AttributeController::class,
+        'attributes.values' => AttributeValueController::class,
+    ], ['except' => ['index', 'show']]);
+});
 
 // Additional Public Routes
 Route::prefix('attributes')->group(function () {
