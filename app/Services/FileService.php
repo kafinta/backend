@@ -22,7 +22,6 @@ class FileService
         try {
             // Log file details
             Log::info('Uploading file', [
-                'original_name' => $file->getClientOriginalName(),
                 'mime_type' => $file->getMimeType(),
                 'size' => $file->getSize(),
                 'directory' => $directory
@@ -61,7 +60,6 @@ class FileService
             $fullPath = '/storage/' . $path;
 
             Log::info('File uploaded successfully', [
-                'original_name' => $file->getClientOriginalName(),
                 'path' => $fullPath
             ]);
 

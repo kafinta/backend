@@ -147,32 +147,6 @@ class SellerController extends ImprovedController
     public function verifyKYC(Request $request)
     {
         try {
-            // Debug: Log the incoming request data
-            Log::info('KYC Request Data', [
-                'all_data' => $request->all(),
-                'files' => $request->allFiles(),
-                'id_type' => $request->input('id_type'),
-                'id_number' => $request->input('id_number'),
-                'has_id_document' => $request->hasFile('id_document'),
-                'content_type' => $request->header('Content-Type'),
-                'method' => $request->method(),
-                'is_multipart' => str_contains($request->header('Content-Type', ''), 'multipart/form-data')
-            ]);
-
-            // Try to manually parse the multipart data if Laravel isn't parsing it
-            if (empty($request->all()) && str_contains($request->header('Content-Type', ''), 'multipart/form-data')) {
-                return $this->respondWithError('Laravel is not parsing multipart form data correctly. Please check your request format.', 422);
-            }
-
-            // Check if id_type exists in different ways
-            Log::info('ID Type Debug', [
-                'exists_in_all' => array_key_exists('id_type', $request->all()),
-                'exists_via_input' => $request->has('id_type'),
-                'value_via_input' => $request->input('id_type'),
-                'value_via_get' => $request->get('id_type'),
-                'all_keys' => array_keys($request->all())
-            ]);
-
             // Clean the input data (trim whitespace)
             $cleanedData = $request->all();
             if (isset($cleanedData['id_type'])) {
@@ -180,16 +154,6 @@ class SellerController extends ImprovedController
             }
             if (isset($cleanedData['id_number'])) {
                 $cleanedData['id_number'] = trim($cleanedData['id_number']);
-            }
-
-            // Manual validation first to debug the issue
-            if (!$request->has('id_type') || empty(trim($request->input('id_type')))) {
-                Log::error('ID Type validation failed', [
-                    'has_id_type' => $request->has('id_type'),
-                    'id_type_value' => $request->input('id_type'),
-                    'all_data' => $request->all()
-                ]);
-                return $this->respondWithError('ID type is required', 422);
             }
 
             if (!$request->hasFile('id_document')) {
@@ -204,10 +168,6 @@ class SellerController extends ImprovedController
             ]);
 
             if ($validator->fails()) {
-                Log::error('Validation failed', [
-                    'errors' => $validator->errors()->toArray(),
-                    'data' => $cleanedData
-                ]);
                 return $this->respondWithError($validator->errors()->first(), 422);
             }
 
