@@ -408,7 +408,7 @@ Route::get('/attributes/{attribute}/values/slug/{slug}', [AttributeValueControll
 Route::get('/subcategories/filter', [SubcategoryController::class, 'filterByCategoryAndLocation']);
 
 // Attribute attachment to subcategory
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'role:admin'])->group(function () {
     Route::post('/attributes/subcategory/{subcategoryId}/attach', [AttributeController::class, 'attachToSubcategory'])
          ->name('attributes.subcategory.attach');
 });
