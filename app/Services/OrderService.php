@@ -8,6 +8,7 @@ use App\Models\Cart;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
+use App\Models\ShippingRate;
 use App\Models\Variant;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -93,11 +94,18 @@ class OrderService
             $subtotal = round($subtotal, 2);
 
             $shippingMethod = $shippingDetails['shipping_method'] ?? config('checkout.default_shipping_method');
-            $shippingOption = config("checkout.shipping_methods.{$shippingMethod}");
-            if (!$shippingOption) {
-                throw new \Exception('Invalid shipping method');
+
+            // Try DB rate first, fall back to config for resilience
+            $rate = ShippingRate::findActive($shippingMethod);
+            if ($rate) {
+                $shippingCost = $rate->effectivePrice($subtotal);
+            } else {
+                $shippingOption = config("checkout.shipping_methods.{$shippingMethod}");
+                if (!$shippingOption) {
+                    throw new \Exception('Invalid shipping method');
+                }
+                $shippingCost = (float) $shippingOption['price'];
             }
-            $shippingCost = (float) $shippingOption['price'];
             $total = round($subtotal + $shippingCost, 2);
 
             // Create the order

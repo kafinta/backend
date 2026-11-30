@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\ImprovedController;
 use App\Http\Resources\CheckoutResource;
 use App\Http\Resources\OrderResource;
+use App\Models\ShippingRate;
 use App\Services\CartService;
 use App\Services\OrderService;
 use App\Services\PaystackPaymentService;
@@ -39,33 +40,35 @@ class CheckoutController extends ImprovedController
     public function calculateTotals(Request $request)
     {
         try {
-            $shippingMethod = $request->input('shipping_method', config('checkout.default_shipping_method'));
-            $shipping = config("checkout.shipping_methods.{$shippingMethod}");
+            $shippingKey = $request->input('shipping_method', config('checkout.default_shipping_method'));
 
-            if (!$shipping) {
+            $rate = ShippingRate::findActive($shippingKey);
+            if (!$rate) {
                 return $this->respondWithError('Invalid shipping method', 422);
             }
 
-            $sessionId = $this->extractSessionId($request);
+            $sessionId   = $this->extractSessionId($request);
             $cartContents = $this->cartService->getCartContents($sessionId);
 
             if (empty($cartContents['items'])) {
                 return $this->respondWithError('Your cart is empty', 400);
             }
 
-            // Create checkout data object for resource
+            $subtotal      = (float) $cartContents['total_price'];
+            $shippingCost  = $rate->effectivePrice($subtotal);
+
             $checkoutData = (object) [
-                'subtotal' => $cartContents['total_price'],
-                'tax' => 0,
-                'shipping' => $shipping['price'],
-                'total' => round($cartContents['total_price'] + $shipping['price'], 2),
-                'items' => $cartContents['items'],
-                'item_count' => $cartContents['item_count'],
-                'total_quantity' => $cartContents['total_quantity'] ?? 0,
-                'shipping_methods' => array_values(config('checkout.shipping_methods', [])),
-                'payment_methods' => config('checkout.payment_methods', []),
-                'can_checkout' => true,
-                'checkout_errors' => []
+                'subtotal'         => $subtotal,
+                'tax'              => 0,
+                'shipping'         => $shippingCost,
+                'total'            => round($subtotal + $shippingCost, 2),
+                'items'            => $cartContents['items'],
+                'item_count'       => $cartContents['item_count'],
+                'total_quantity'   => $cartContents['total_quantity'] ?? 0,
+                'shipping_methods' => ShippingRate::allActive($subtotal),
+                'payment_methods'  => config('checkout.payment_methods', []),
+                'can_checkout'     => true,
+                'checkout_errors'  => [],
             ];
 
             return $this->respondWithSuccess('Order totals calculated', 200, new CheckoutResource($checkoutData));
@@ -101,9 +104,12 @@ class CheckoutController extends ImprovedController
                 return $this->respondWithError($validator->errors(), 422);
             }
 
-            if ($request->filled('shipping_method') &&
-                !array_key_exists($request->input('shipping_method'), config('checkout.shipping_methods', []))) {
-                return $this->respondWithError('Invalid shipping method', 422);
+            if ($request->filled('shipping_method')) {
+                $validKey = \App\Models\ShippingRate::findActive($request->input('shipping_method'))
+                    || array_key_exists($request->input('shipping_method'), config('checkout.shipping_methods', []));
+                if (!$validKey) {
+                    return $this->respondWithError('Invalid shipping method', 422);
+                }
             }
 
             $sessionId = $this->extractSessionId($request);
@@ -161,8 +167,9 @@ class CheckoutController extends ImprovedController
      */
     public function getShippingMethods()
     {
+        // Pass 0 as subtotal — no cart context here, show base prices
         return $this->respondWithSuccess('Shipping methods retrieved', 200, [
-            'shipping_methods' => array_values(config('checkout.shipping_methods', [])),
+            'shipping_methods' => ShippingRate::allActive(0),
         ]);
     }
 
