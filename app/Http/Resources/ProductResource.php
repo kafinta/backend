@@ -52,6 +52,32 @@ class ProductResource extends JsonResource
             // Images
             'images' => ImageResource::collection($this->whenLoaded('images')),
 
+            // Variants — only included when loaded (detail view, not list)
+            'variants' => $this->when($this->relationLoaded('variants'), function () {
+                return $this->variants->map(function ($variant) {
+                    return [
+                        'id'             => $variant->id,
+                        'name'           => $variant->name,
+                        'price'          => $variant->price,
+                        'manage_stock'   => $variant->manage_stock,
+                        'stock_quantity' => $variant->stock_quantity,
+                        'is_in_stock'    => $variant->isInStock(),
+                        'images'         => ImageResource::collection($variant->whenLoaded('images')),
+                        'attributes'     => $variant->relationLoaded('attributeValues')
+                            ? $variant->attributeValues->map(fn($av) => [
+                                'id'    => $av->attribute->id,
+                                'name'  => $av->attribute->name,
+                                'value' => [
+                                    'id'             => $av->id,
+                                    'name'           => $av->name,
+                                    'representation' => $av->representation,
+                                ],
+                            ])
+                            : [],
+                    ];
+                });
+            }),
+
             // Attributes — selected values for this product
             'attributes' => $this->when($this->relationLoaded('attributeValues'), function () {
                 return $this->attributeValues->map(function ($attributeValue) {
