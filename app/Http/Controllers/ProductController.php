@@ -159,6 +159,7 @@ class ProductController extends ImprovedController
                 'images',
                 'locations',
                 'attributeValues.attribute',
+                'variants' => fn($q) => $q->with(['images', 'attributeValues.attribute']),
                 'user' => function ($query) {
                     $query->select('id');
                     $query->with(['seller' => fn($q) => $q->select('id', 'user_id', 'business_name')]);
@@ -189,6 +190,7 @@ class ProductController extends ImprovedController
                     'images',
                     'locations',
                     'attributeValues.attribute',
+                    'variants' => fn($q) => $q->with(['images', 'attributeValues.attribute']),
                     'user' => function ($query) {
                         $query->select('id');
                         $query->with(['seller' => fn($q) => $q->select('id', 'user_id', 'business_name')]);
