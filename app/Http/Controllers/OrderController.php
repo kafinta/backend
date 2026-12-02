@@ -29,15 +29,24 @@ class OrderController extends ImprovedController
      *
      * @return \Illuminate\Http\JsonResponse
      */
-    public function index()
+    public function index(Request $request)
     {
         try {
-            $orders = $this->orderService->getUserOrders();
+            $perPage = min((int) $request->input('per_page', 15), 100);
 
-            // Load relationships for resource
+            $orders = $this->orderService->getUserOrders($perPage);
             $orders->load(['orderItems.product', 'orderItems.variant', 'payment']);
 
-            return $this->respondWithSuccess('Orders retrieved successfully', 200, OrderResource::collection($orders));
+            return $this->respondWithSuccess('Orders retrieved successfully', 200, [
+                'orders' => OrderResource::collection($orders->items()),
+                'pagination' => [
+                    'current_page'   => $orders->currentPage(),
+                    'last_page'      => $orders->lastPage(),
+                    'per_page'       => $orders->perPage(),
+                    'total'          => $orders->total(),
+                    'has_more_pages' => $orders->hasMorePages(),
+                ],
+            ]);
         } catch (\Exception $e) {
             return $this->respondWithError('Error retrieving orders: ' . $e->getMessage(), 500);
         }

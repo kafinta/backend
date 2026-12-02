@@ -212,11 +212,11 @@ class OrderService
      *
      * @return \Illuminate\Database\Eloquent\Collection
      */
-    public function getUserOrders()
+    public function getUserOrders(int $perPage = 15)
     {
         return Order::where('user_id', Auth::id())
             ->orderBy('created_at', 'desc')
-            ->get();
+            ->paginate($perPage);
     }
 
     /**
