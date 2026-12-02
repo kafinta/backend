@@ -598,6 +598,30 @@ class ProductController extends ImprovedController
                 return $this->respondWithError('Product cannot be published: No attributes set.', 422);
             }
 
+            // Enforce is_required attributes from the subcategory schema
+            $requiredAttributes = $product->subcategory->attributes()
+                ->wherePivot('is_required', true)
+                ->get();
+
+            if ($requiredAttributes->isNotEmpty()) {
+                $setAttributeIds = \Illuminate\Support\Facades\DB::table('product_attribute_values')
+                    ->where('product_id', $product->id)
+                    ->pluck('attribute_id')
+                    ->toArray();
+
+                $missing = $requiredAttributes->filter(
+                    fn($attr) => !in_array($attr->id, $setAttributeIds)
+                );
+
+                if ($missing->isNotEmpty()) {
+                    return $this->respondWithError(
+                        'Product cannot be published: Missing required attributes: ' .
+                        $missing->pluck('name')->implode(', '),
+                        422
+                    );
+                }
+            }
+
             if (!$product->images()->exists()) {
                 return $this->respondWithError('Product cannot be published: No images uploaded.', 422);
             }
