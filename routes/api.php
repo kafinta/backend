@@ -55,47 +55,50 @@ Route::middleware(['throttle:6,1'])->group(function () {
 
 // OAuth Routes (Public)
 Route::middleware(['throttle:10,1'])->prefix('auth')->group(function () {
-    // Test route to verify Socialite is working
-    Route::get('/test-socialite', function () {
-        try {
-            $providers = ['google', 'facebook', 'apple'];
-            return response()->json([
-                'success' => true,
-                'message' => 'Socialite is working',
-                'data' => [
-                    'socialite_class_exists' => class_exists(\Laravel\Socialite\Facades\Socialite::class),
-                    'supported_providers' => $providers
-                ]
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Socialite error: ' . $e->getMessage()
-            ]);
-        }
-    });
+    // Development-only diagnostics; not routed outside the local environment.
+    if (app()->environment('local')) {
+        // Test route to verify Socialite is working
+        Route::get('/test-socialite', function () {
+            try {
+                $providers = ['google', 'facebook', 'apple'];
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Socialite is working',
+                    'data' => [
+                        'socialite_class_exists' => class_exists(\Laravel\Socialite\Facades\Socialite::class),
+                        'supported_providers' => $providers
+                    ]
+                ]);
+            } catch (\Exception $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Socialite error: ' . $e->getMessage()
+                ]);
+            }
+        });
 
-    // Test route to verify Google OAuth configuration
-    Route::get('/test-google-config', function () {
-        try {
-            $config = config('services.google');
-            return response()->json([
-                'success' => true,
-                'message' => 'Google OAuth configuration',
-                'data' => [
-                    'client_id_set' => !empty($config['client_id']),
-                    'client_secret_set' => !empty($config['client_secret']),
-                    'redirect_uri' => $config['redirect'],
-                    'can_create_driver' => true
-                ]
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Google OAuth config error: ' . $e->getMessage()
-            ]);
-        }
-    });
+        // Test route to verify Google OAuth configuration
+        Route::get('/test-google-config', function () {
+            try {
+                $config = config('services.google');
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Google OAuth configuration',
+                    'data' => [
+                        'client_id_set' => !empty($config['client_id']),
+                        'client_secret_set' => !empty($config['client_secret']),
+                        'redirect_uri' => $config['redirect'],
+                        'can_create_driver' => true
+                    ]
+                ]);
+            } catch (\Exception $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Google OAuth config error: ' . $e->getMessage()
+                ]);
+            }
+        });
+    }
 
     // Get supported OAuth providers
     Route::get('/providers', [SocialAuthController::class, 'getSupportedProviders'])->name('oauth.providers');
@@ -132,23 +135,36 @@ Route::middleware(['auth:sanctum,web'])->prefix('2fa')->group(function () {
 
 
 // Verification Token Routes (Development Only)
-Route::prefix('verification-tokens')->group(function () {
-    Route::get('/', [VerificationTokenController::class, 'index'])->name('verification-tokens.index');
-    Route::get('/{token}', [VerificationTokenController::class, 'show'])->name('verification-tokens.show');
-    Route::delete('/{token}', [VerificationTokenController::class, 'destroy'])->name('verification-tokens.destroy');
-    Route::delete('/', [VerificationTokenController::class, 'destroyAll'])->name('verification-tokens.destroy-all');
-});
+if (app()->environment('local')) {
+    Route::prefix('verification-tokens')->group(function () {
+        Route::get('/', [VerificationTokenController::class, 'index'])->name('verification-tokens.index');
+        Route::get('/{token}', [VerificationTokenController::class, 'show'])->name('verification-tokens.show');
+        Route::delete('/{token}', [VerificationTokenController::class, 'destroy'])->name('verification-tokens.destroy');
+        Route::delete('/', [VerificationTokenController::class, 'destroyAll'])->name('verification-tokens.destroy-all');
+    });
+}
 
 
 
-// Public Resource Routes
+// Public Resource Routes (reads)
 Route::apiResources([
     'categories' => CategoryController::class,
     'locations' => LocationController::class,
     'subcategories' => SubcategoryController::class,
     'attributes' => AttributeController::class,
     'attributes.values' => AttributeValueController::class,
-]);
+], ['only' => ['index', 'show']]);
+
+// Catalogue writes require an authenticated admin
+Route::middleware(['auth:sanctum', 'role:admin'])->group(function () {
+    Route::apiResources([
+        'categories' => CategoryController::class,
+        'locations' => LocationController::class,
+        'subcategories' => SubcategoryController::class,
+        'attributes' => AttributeController::class,
+        'attributes.values' => AttributeValueController::class,
+    ], ['except' => ['index', 'show']]);
+});
 
 // Additional Public Routes
 Route::prefix('attributes')->group(function () {
@@ -264,30 +280,17 @@ Route::middleware(['auth:sanctum,web'])->group(function () {
             // Update the status of the seller's items in an order
             Route::put('/{id}/status', [SellerOrderController::class, 'updateStatus'])->name('seller.orders.update-status');
         });
+    });
 
-        // Notification Management Routes
-        Route::prefix('notifications')->group(function () {
-            // List user notifications with pagination
-            Route::get('/', [NotificationController::class, 'index'])->name('notifications.index');
-
-            // Get unread notification count
-            Route::get('/unread-count', [NotificationController::class, 'getUnreadCount'])->name('notifications.unread-count');
-
-            // Mark specific notification as read
-            Route::post('/{id}/read', [NotificationController::class, 'markAsRead'])->name('notifications.mark-read');
-
-            // Mark all notifications as read
-            Route::post('/mark-all-read', [NotificationController::class, 'markAllAsRead'])->name('notifications.mark-all-read');
-
-            // Delete specific notification
-            Route::delete('/{id}', [NotificationController::class, 'destroy'])->name('notifications.destroy');
-
-            // Get user notification preferences
-            Route::get('/preferences', [NotificationController::class, 'getPreferences'])->name('notifications.preferences.get');
-
-            // Update user notification preferences
-            Route::put('/preferences', [NotificationController::class, 'updatePreferences'])->name('notifications.preferences.update');
-        });
+    // Notification routes — available to all authenticated users (buyers and sellers)
+    Route::prefix('notifications')->group(function () {
+        Route::get('/', [NotificationController::class, 'index'])->name('notifications.index');
+        Route::get('/unread-count', [NotificationController::class, 'getUnreadCount'])->name('notifications.unread-count');
+        Route::post('/{id}/read', [NotificationController::class, 'markAsRead'])->name('notifications.mark-read');
+        Route::post('/mark-all-read', [NotificationController::class, 'markAllAsRead'])->name('notifications.mark-all-read');
+        Route::delete('/{id}', [NotificationController::class, 'destroy'])->name('notifications.destroy');
+        Route::get('/preferences', [NotificationController::class, 'getPreferences'])->name('notifications.preferences.get');
+        Route::put('/preferences', [NotificationController::class, 'updatePreferences'])->name('notifications.preferences.update');
     });
 
     // New Seller Verification Routes - Step by Step Approach
@@ -403,9 +406,16 @@ Route::get('/attributes/{attribute}/values/slug/{slug}', [AttributeValueControll
 Route::get('/subcategories/filter', [SubcategoryController::class, 'filterByCategoryAndLocation']);
 
 // Attribute attachment to subcategory
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'role:admin'])->group(function () {
     Route::post('/attributes/subcategory/{subcategoryId}/attach', [AttributeController::class, 'attachToSubcategory'])
          ->name('attributes.subcategory.attach');
+
+    // KYC review
+    Route::prefix('admin/kyc')->group(function () {
+        Route::get('/pending', [SellerController::class, 'kycPending'])->name('admin.kyc.pending');
+        Route::post('/{seller}/approve', [SellerController::class, 'kycApprove'])->name('admin.kyc.approve');
+        Route::post('/{seller}/reject', [SellerController::class, 'kycReject'])->name('admin.kyc.reject');
+    });
 });
 
 // ===== CONVENIENCE BROWSE ROUTES =====

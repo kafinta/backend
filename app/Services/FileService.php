@@ -15,14 +15,15 @@ class FileService
      * @param UploadedFile $file The uploaded file
      * @param string $directory The directory to store the file in
      * @param string|null $filename Custom filename (optional)
-     * @return string|null The path to the stored file or null if upload failed
+     * @param string $disk Storage disk to write to (defaults to the public disk)
+     * @return string|null The stored path, or null if the upload failed. Public disk
+     *                     paths keep the /storage/ prefix; other disks return the raw path.
      */
-    public function uploadFile(UploadedFile $file, string $directory, ?string $filename = null): ?string
+    public function uploadFile(UploadedFile $file, string $directory, ?string $filename = null, string $disk = 'public'): ?string
     {
         try {
             // Log file details
             Log::info('Uploading file', [
-                'original_name' => $file->getClientOriginalName(),
                 'mime_type' => $file->getMimeType(),
                 'size' => $file->getSize(),
                 'directory' => $directory
@@ -40,7 +41,7 @@ class FileService
             }
 
             // Store file
-            $path = $file->storeAs($directory, $filename, 'public');
+            $path = $file->storeAs($directory, $filename, $disk);
 
             // Verify file was stored successfully
             if (!$path) {
@@ -52,16 +53,15 @@ class FileService
             }
 
             // Verify file exists in storage
-            if (!Storage::disk('public')->exists($path)) {
+            if (!Storage::disk($disk)->exists($path)) {
                 Log::error('File not found after upload', ['path' => $path]);
                 return null;
             }
 
-            // Return standardized path with /storage/ prefix
-            $fullPath = '/storage/' . $path;
+            // Return standardized path with /storage/ prefix for public files only
+            $fullPath = $disk === 'public' ? '/storage/' . $path : $path;
 
             Log::info('File uploaded successfully', [
-                'original_name' => $file->getClientOriginalName(),
                 'path' => $fullPath
             ]);
 

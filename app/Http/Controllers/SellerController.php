@@ -147,32 +147,6 @@ class SellerController extends ImprovedController
     public function verifyKYC(Request $request)
     {
         try {
-            // Debug: Log the incoming request data
-            Log::info('KYC Request Data', [
-                'all_data' => $request->all(),
-                'files' => $request->allFiles(),
-                'id_type' => $request->input('id_type'),
-                'id_number' => $request->input('id_number'),
-                'has_id_document' => $request->hasFile('id_document'),
-                'content_type' => $request->header('Content-Type'),
-                'method' => $request->method(),
-                'is_multipart' => str_contains($request->header('Content-Type', ''), 'multipart/form-data')
-            ]);
-
-            // Try to manually parse the multipart data if Laravel isn't parsing it
-            if (empty($request->all()) && str_contains($request->header('Content-Type', ''), 'multipart/form-data')) {
-                return $this->respondWithError('Laravel is not parsing multipart form data correctly. Please check your request format.', 422);
-            }
-
-            // Check if id_type exists in different ways
-            Log::info('ID Type Debug', [
-                'exists_in_all' => array_key_exists('id_type', $request->all()),
-                'exists_via_input' => $request->has('id_type'),
-                'value_via_input' => $request->input('id_type'),
-                'value_via_get' => $request->get('id_type'),
-                'all_keys' => array_keys($request->all())
-            ]);
-
             // Clean the input data (trim whitespace)
             $cleanedData = $request->all();
             if (isset($cleanedData['id_type'])) {
@@ -180,16 +154,6 @@ class SellerController extends ImprovedController
             }
             if (isset($cleanedData['id_number'])) {
                 $cleanedData['id_number'] = trim($cleanedData['id_number']);
-            }
-
-            // Manual validation first to debug the issue
-            if (!$request->has('id_type') || empty(trim($request->input('id_type')))) {
-                Log::error('ID Type validation failed', [
-                    'has_id_type' => $request->has('id_type'),
-                    'id_type_value' => $request->input('id_type'),
-                    'all_data' => $request->all()
-                ]);
-                return $this->respondWithError('ID type is required', 422);
             }
 
             if (!$request->hasFile('id_document')) {
@@ -204,10 +168,6 @@ class SellerController extends ImprovedController
             ]);
 
             if ($validator->fails()) {
-                Log::error('Validation failed', [
-                    'errors' => $validator->errors()->toArray(),
-                    'data' => $cleanedData
-                ]);
                 return $this->respondWithError($validator->errors()->first(), 422);
             }
 
@@ -227,7 +187,9 @@ class SellerController extends ImprovedController
                 foreach ($files as $file) {
                     $documentPath = $this->fileService->uploadFile(
                         $file,
-                        'seller-documents'
+                        'seller-documents',
+                        null,
+                        'local'
                     );
 
                     if (!$documentPath) {
@@ -246,8 +208,10 @@ class SellerController extends ImprovedController
             $seller->id_number = $cleanedData['id_number'] ?? null;
             $seller->id_document = $primaryDocumentPath;
 
-            // Mark KYC as verified
-            $seller->kyc_verified_at = now();
+            // Set status to pending — admin must approve before kyc_verified_at is set
+            $seller->kyc_status = 'pending';
+            $seller->kyc_verified_at = null;
+            $seller->kyc_rejection_reason = null;
             $seller->save();
 
             return $this->respondWithSuccess('KYC verification submitted successfully', 200, [
@@ -589,18 +553,15 @@ class SellerController extends ImprovedController
                 return $this->respondWithError('No document found', 404);
             }
 
-            // Get file info using the FileService
-            $fileInfo = $this->fileService->getFileInfo($seller->id_document);
+            // Identity documents are stored on the private disk; tolerate legacy /storage/ paths
+            $path = ltrim(str_replace('/storage/', '', $seller->id_document), '/');
 
-            if (!$fileInfo) {
+            if (!Storage::disk('local')->exists($path)) {
                 return $this->respondWithError('Document file not found', 404);
             }
 
-            // Get the path without /storage/ prefix for proper file access
-            $path = str_replace('/storage/', '', $seller->id_document);
-
-            // Get file mime type from file info
-            $mimeType = $fileInfo['mime_type'];
+            // Get file mime type from the private disk
+            $mimeType = Storage::disk('local')->mimeType($path) ?: 'application/octet-stream';
 
             // Generate a clean filename for download
             $filename = sprintf(
@@ -610,8 +571,8 @@ class SellerController extends ImprovedController
                 pathinfo($path, PATHINFO_EXTENSION)
             );
 
-            // Return file download response
-            return Storage::disk('public')->download(
+            // Return file download response from the private disk
+            return Storage::disk('local')->download(
                 $path,
                 $filename,
                 ['Content-Type' => $mimeType]
@@ -768,5 +729,102 @@ class SellerController extends ImprovedController
 
             return $this->respondWithError('Error updating social media: ' . $e->getMessage(), 500);
         }
+    }
+
+    // ===== ADMIN KYC REVIEW =====
+
+    /**
+     * List sellers with pending KYC submissions.
+     * Admin only. GET /api/admin/kyc/pending
+     */
+    public function kycPending(Request $request)
+    {
+        $perPage = min((int) $request->input('per_page', 20), 100);
+
+        $sellers = Seller::where('kyc_status', 'pending')
+            ->with('user:id,username,email')
+            ->orderBy('updated_at', 'asc') // oldest submission first
+            ->paginate($perPage);
+
+        return $this->respondWithSuccess('Pending KYC submissions retrieved', 200, [
+            'sellers' => $sellers->items(),
+            'pagination' => [
+                'current_page'   => $sellers->currentPage(),
+                'last_page'      => $sellers->lastPage(),
+                'per_page'       => $sellers->perPage(),
+                'total'          => $sellers->total(),
+                'has_more_pages' => $sellers->hasMorePages(),
+            ],
+        ]);
+    }
+
+    /**
+     * Approve a seller's KYC submission.
+     * Admin only. POST /api/admin/kyc/{seller}/approve
+     */
+    public function kycApprove(Seller $seller)
+    {
+        if ($seller->kyc_status !== 'pending') {
+            return $this->respondWithError(
+                "Cannot approve: KYC status is '{$seller->kyc_status}', expected 'pending'.",
+                422
+            );
+        }
+
+        $seller->update([
+            'kyc_status'           => 'approved',
+            'kyc_verified_at'      => now(),
+            'kyc_rejection_reason' => null,
+            'is_verified'          => true,
+        ]);
+
+        Log::info('KYC approved', ['seller_id' => $seller->id, 'admin_id' => auth()->id()]);
+
+        return $this->respondWithSuccess('KYC approved successfully', 200, [
+            'seller_id'       => $seller->id,
+            'kyc_status'      => $seller->kyc_status,
+            'kyc_verified_at' => $seller->kyc_verified_at,
+        ]);
+    }
+
+    /**
+     * Reject a seller's KYC submission.
+     * Admin only. POST /api/admin/kyc/{seller}/reject
+     */
+    public function kycReject(Request $request, Seller $seller)
+    {
+        $validator = Validator::make($request->all(), [
+            'reason' => 'required|string|max:1000',
+        ]);
+
+        if ($validator->fails()) {
+            return $this->respondWithError($validator->errors(), 422);
+        }
+
+        if ($seller->kyc_status !== 'pending') {
+            return $this->respondWithError(
+                "Cannot reject: KYC status is '{$seller->kyc_status}', expected 'pending'.",
+                422
+            );
+        }
+
+        $seller->update([
+            'kyc_status'           => 'rejected',
+            'kyc_verified_at'      => null,
+            'kyc_rejection_reason' => $request->input('reason'),
+            'is_verified'          => false,
+        ]);
+
+        Log::info('KYC rejected', [
+            'seller_id' => $seller->id,
+            'admin_id'  => auth()->id(),
+            'reason'    => $request->input('reason'),
+        ]);
+
+        return $this->respondWithSuccess('KYC rejected', 200, [
+            'seller_id'            => $seller->id,
+            'kyc_status'           => $seller->kyc_status,
+            'kyc_rejection_reason' => $seller->kyc_rejection_reason,
+        ]);
     }
 }

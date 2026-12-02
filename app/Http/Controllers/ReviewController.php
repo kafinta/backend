@@ -7,7 +7,6 @@ use App\Models\Review;
 use App\Models\Product;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Support\Facades\Gate;
 
 class ReviewController extends Controller
 {
@@ -63,10 +62,7 @@ class ReviewController extends Controller
     public function update(Request $request, $id)
     {
         $review = Review::findOrFail($id);
-        $user = Auth::user();
-        if ($review->user_id !== $user->id) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
+        $this->authorize('update', $review);
         $validator = Validator::make($request->all(), [
             'value_for_money' => 'sometimes|numeric|min:1|max:5',
             'true_to_description' => 'sometimes|numeric|min:1|max:5',
@@ -87,7 +83,6 @@ class ReviewController extends Controller
     public function destroy($id)
     {
         $review = Review::findOrFail($id);
-        $user = Auth::user();
         $this->authorize('delete', $review);
         $review->delete();
         // TODO: Notify user/admin of deletion if needed

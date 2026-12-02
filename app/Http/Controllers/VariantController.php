@@ -3,10 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\ImprovedController;
+use App\Http\Resources\ImageResource;
 use App\Models\Product;
 use App\Models\Variant;
+use App\Services\FileService;
 use App\Services\VariantService;
 use App\Http\Resources\VariantResource;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
@@ -23,7 +26,7 @@ class VariantController extends ImprovedController
      */
     public function __construct(VariantService $variantService)
     {
-        $this->middleware(['auth:sanctum', 'role:seller|admin']);
+        $this->middleware(['auth:sanctum', 'role:seller|admin'])->except(['show', 'index']);
         $this->variantService = $variantService;
     }
 
@@ -134,6 +137,91 @@ class VariantController extends ImprovedController
                 'error' => $e->getMessage()
             ]);
             return $this->respondWithError('Error creating variant: ' . $e->getMessage(), 500);
+        }
+    }
+
+    /**
+     * Upload images for an existing variant.
+     *
+     * @param Request $request
+     * @param int $id
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function uploadImages(Request $request, $id)
+    {
+        try {
+            $variant = Variant::findOrFail($id);
+            $product = $variant->product;
+
+            if (!auth()->user()->hasRole('admin') && auth()->id() !== $product->user_id) {
+                return $this->respondWithError('Unauthorized access', 403);
+            }
+
+            $validator = Validator::make($request->all(), [
+                'images' => 'required|array|min:1',
+                'images.*' => 'image|mimes:jpeg,png,jpg,gif|max:2048',
+            ]);
+
+            if ($validator->fails()) {
+                return $this->respondWithError($validator->errors(), 422);
+            }
+
+            foreach ($request->file('images') as $imageFile) {
+                $path = app(FileService::class)->uploadFile($imageFile, 'variants/' . $variant->id);
+
+                if ($path) {
+                    $variant->images()->create(['path' => $path]);
+                }
+            }
+
+            return $this->respondWithSuccess(
+                'Variant images uploaded successfully',
+                201,
+                ImageResource::collection($variant->images()->get())
+            );
+        } catch (\Exception $e) {
+            Log::error('Error uploading variant images', [
+                'variant_id' => $id,
+                'error' => $e->getMessage()
+            ]);
+
+            return $this->respondWithError('Error uploading variant images: ' . $e->getMessage(), 500);
+        }
+    }
+
+    /**
+     * Remove a single image from a variant.
+     *
+     * @param int $id
+     * @param int $imageId
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function deleteImage($id, $imageId)
+    {
+        try {
+            $variant = Variant::findOrFail($id);
+            $product = $variant->product;
+
+            if (!auth()->user()->hasRole('admin') && auth()->id() !== $product->user_id) {
+                return $this->respondWithError('Unauthorized access', 403);
+            }
+
+            $image = $variant->images()->findOrFail($imageId);
+
+            app(FileService::class)->deleteFile($image->path);
+            $image->delete();
+
+            return $this->respondWithSuccess('Variant image deleted successfully', 200);
+        } catch (ModelNotFoundException $e) {
+            return $this->respondWithError('Variant image not found', 404);
+        } catch (\Exception $e) {
+            Log::error('Error deleting variant image', [
+                'variant_id' => $id,
+                'image_id' => $imageId,
+                'error' => $e->getMessage()
+            ]);
+
+            return $this->respondWithError('Error deleting variant image: ' . $e->getMessage(), 500);
         }
     }
 

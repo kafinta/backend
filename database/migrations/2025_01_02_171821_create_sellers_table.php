@@ -45,6 +45,8 @@ return new class extends Migration
             $table->timestamp('phone_verified_at')->nullable();
             $table->timestamp('profile_completed_at')->nullable();
             $table->timestamp('kyc_verified_at')->nullable();
+            $table->enum('kyc_status', ['none', 'pending', 'approved', 'rejected'])->default('none');
+            $table->text('kyc_rejection_reason')->nullable();
             $table->boolean('agreement_accepted')->default(false);
             $table->timestamp('agreement_accepted_at')->nullable();
             $table->timestamp('agreement_completed_at')->nullable();

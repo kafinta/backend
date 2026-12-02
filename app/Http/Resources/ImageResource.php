@@ -17,7 +17,7 @@ class ImageResource extends JsonResource
         return [
             'id' => $this->id,
             'path' => $this->path,
-            'url' => $this->url ?? asset('storage/' . $this->path),
+            'url' => $this->url ?? asset('storage/' . ltrim(str_replace('/storage/', '', $this->path), '/')),
             'alt_text' => $this->alt_text,
             'is_primary' => $this->is_primary ?? false,
         ];

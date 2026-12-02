@@ -151,6 +151,15 @@ class CartController extends ImprovedController
 
             return $response;
         } catch (\Exception $e) {
+            // Stock / availability errors should be 422, not 500
+            $availabilityMessages = ['not available', 'unit(s) of'];
+            foreach ($availabilityMessages as $phrase) {
+                if (str_contains($e->getMessage(), $phrase)) {
+                    return $this->respondWithError($e->getMessage(), 422, [
+                        'available_stock' => $e->getCode() ?: null,
+                    ]);
+                }
+            }
             return $this->respondWithError('Error adding to cart: ' . $e->getMessage(), 500);
         }
     }
