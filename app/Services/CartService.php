@@ -89,20 +89,35 @@ class CartService
 
     /**
      * Add a product to the cart
-     *
-     * @param int $productId
-     * @param int $quantity
-     * @return CartItem
      */
     public function addProductToCart($productId, $quantity = 1, $sessionId = null)
     {
-        $cart = $this->getCurrentCart($sessionId);
+        $cart    = $this->getCurrentCart($sessionId);
         $product = Product::findOrFail($productId);
 
-        return DB::transaction(function () use ($cart, $productId, $quantity) {
-            // Serialize additions for this cart so concurrent requests cannot
-            // both read the same quantity or create duplicate cart items.
+        // Availability check before entering the transaction
+        if ($product->status !== 'active') {
+            throw new \Exception("'{$product->name}' is not available.");
+        }
+
+        return DB::transaction(function () use ($cart, $product, $productId, $quantity) {
             $cart = Cart::whereKey($cart->id)->lockForUpdate()->firstOrFail();
+
+            if ($product->manage_stock) {
+                $alreadyInCart = $cart->cartItems()
+                    ->where('product_id', $productId)
+                    ->whereNull('variant_id')
+                    ->value('quantity') ?? 0;
+
+                $available = $product->stock_quantity - $alreadyInCart;
+                if ($available < $quantity) {
+                    throw new \Exception(
+                        "Only {$available} unit(s) of '{$product->name}' are available.",
+                        $available
+                    );
+                }
+            }
+
             $cartItem = $cart->cartItems()
                 ->where('product_id', $productId)
                 ->whereNull('variant_id')
@@ -114,7 +129,7 @@ class CartService
                 $cartItem = $cart->cartItems()->create([
                     'product_id' => $productId,
                     'variant_id' => null,
-                    'quantity' => $quantity
+                    'quantity'   => $quantity,
                 ]);
             }
 
@@ -124,19 +139,34 @@ class CartService
 
     /**
      * Add a variant to the cart
-     *
-     * @param int $variantId
-     * @param int $quantity
-     * @return CartItem
      */
     public function addVariantToCart($variantId, $quantity = 1, $sessionId = null)
     {
-        $cart = $this->getCurrentCart($sessionId);
+        $cart    = $this->getCurrentCart($sessionId);
         $variant = Variant::with('product')->findOrFail($variantId);
+        $product = $variant->product;
 
-        return DB::transaction(function () use ($cart, $variant, $variantId, $quantity) {
-            // Lock the cart row for the same reason as product additions.
+        if ($product->status !== 'active') {
+            throw new \Exception("'{$product->name}' is not available.");
+        }
+
+        return DB::transaction(function () use ($cart, $variant, $product, $variantId, $quantity) {
             $cart = Cart::whereKey($cart->id)->lockForUpdate()->firstOrFail();
+
+            if ($variant->manage_stock) {
+                $alreadyInCart = $cart->cartItems()
+                    ->where('variant_id', $variantId)
+                    ->value('quantity') ?? 0;
+
+                $available = $variant->stock_quantity - $alreadyInCart;
+                if ($available < $quantity) {
+                    throw new \Exception(
+                        "Only {$available} unit(s) of '{$product->name} - {$variant->name}' are available.",
+                        $available
+                    );
+                }
+            }
+
             $cartItem = $cart->cartItems()
                 ->where('variant_id', $variantId)
                 ->first();
@@ -145,9 +175,9 @@ class CartService
                 $cartItem->increment('quantity', $quantity);
             } else {
                 $cartItem = $cart->cartItems()->create([
-                    'product_id' => $variant->product->id,
+                    'product_id' => $product->id,
                     'variant_id' => $variantId,
-                    'quantity' => $quantity
+                    'quantity'   => $quantity,
                 ]);
             }
 
@@ -207,7 +237,7 @@ class CartService
      * @param Cart|null $cart
      * @return array
      */
-    public function getCartContents($sessionId = null, Cart $cart = null)
+    public function getCartContents($sessionId = null, ?Cart $cart = null)
     {
         if (!$cart) {
             $cart = $this->getCurrentCart($sessionId);
