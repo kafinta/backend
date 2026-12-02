@@ -280,30 +280,17 @@ Route::middleware(['auth:sanctum,web'])->group(function () {
             // Update the status of the seller's items in an order
             Route::put('/{id}/status', [SellerOrderController::class, 'updateStatus'])->name('seller.orders.update-status');
         });
+    });
 
-        // Notification Management Routes
-        Route::prefix('notifications')->group(function () {
-            // List user notifications with pagination
-            Route::get('/', [NotificationController::class, 'index'])->name('notifications.index');
-
-            // Get unread notification count
-            Route::get('/unread-count', [NotificationController::class, 'getUnreadCount'])->name('notifications.unread-count');
-
-            // Mark specific notification as read
-            Route::post('/{id}/read', [NotificationController::class, 'markAsRead'])->name('notifications.mark-read');
-
-            // Mark all notifications as read
-            Route::post('/mark-all-read', [NotificationController::class, 'markAllAsRead'])->name('notifications.mark-all-read');
-
-            // Delete specific notification
-            Route::delete('/{id}', [NotificationController::class, 'destroy'])->name('notifications.destroy');
-
-            // Get user notification preferences
-            Route::get('/preferences', [NotificationController::class, 'getPreferences'])->name('notifications.preferences.get');
-
-            // Update user notification preferences
-            Route::put('/preferences', [NotificationController::class, 'updatePreferences'])->name('notifications.preferences.update');
-        });
+    // Notification routes — available to all authenticated users (buyers and sellers)
+    Route::prefix('notifications')->group(function () {
+        Route::get('/', [NotificationController::class, 'index'])->name('notifications.index');
+        Route::get('/unread-count', [NotificationController::class, 'getUnreadCount'])->name('notifications.unread-count');
+        Route::post('/{id}/read', [NotificationController::class, 'markAsRead'])->name('notifications.mark-read');
+        Route::post('/mark-all-read', [NotificationController::class, 'markAllAsRead'])->name('notifications.mark-all-read');
+        Route::delete('/{id}', [NotificationController::class, 'destroy'])->name('notifications.destroy');
+        Route::get('/preferences', [NotificationController::class, 'getPreferences'])->name('notifications.preferences.get');
+        Route::put('/preferences', [NotificationController::class, 'updatePreferences'])->name('notifications.preferences.update');
     });
 
     // New Seller Verification Routes - Step by Step Approach
@@ -422,6 +409,13 @@ Route::get('/subcategories/filter', [SubcategoryController::class, 'filterByCate
 Route::middleware(['auth:sanctum', 'role:admin'])->group(function () {
     Route::post('/attributes/subcategory/{subcategoryId}/attach', [AttributeController::class, 'attachToSubcategory'])
          ->name('attributes.subcategory.attach');
+
+    // KYC review
+    Route::prefix('admin/kyc')->group(function () {
+        Route::get('/pending', [SellerController::class, 'kycPending'])->name('admin.kyc.pending');
+        Route::post('/{seller}/approve', [SellerController::class, 'kycApprove'])->name('admin.kyc.approve');
+        Route::post('/{seller}/reject', [SellerController::class, 'kycReject'])->name('admin.kyc.reject');
+    });
 });
 
 // ===== CONVENIENCE BROWSE ROUTES =====
