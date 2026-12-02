@@ -6,6 +6,7 @@ use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use App\Models\Category;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\File;
 
 class CategorySeeder extends Seeder
 {
@@ -14,71 +15,89 @@ class CategorySeeder extends Seeder
      */
     public function run(): void
     {
+        // Copy seeder images to storage before seeding
+        $this->copySeederImages();
+
+        // Seed categories
         Category::create([
             'name' => 'Furniture',
-            'description' => 'Chairs, tables, beds, etc...',
-            'image' => Storage::url('/images/categories/furniture.jpg')
+            'image_path' => '/storage/categories/furniture.jpg'
         ]);
         Category::create([
             'name' => 'Lighting',
-            'description' => 'Lamps, bulbs, etc...',
-            'image' => Storage::url('/images/categories/lighting.jpg')
+            'image_path' => '/storage/categories/lighting.jpg'
         ]);
         Category::create([
             'name' => 'Décor',
-            'description' => 'Wall art, rugs, mirrors, etc...',
-            'image' => Storage::url('/images/categories/decor.jpg')
+            'image_path' => '/storage/categories/decor.jpg'
         ]);
         Category::create([
             'name' => 'Entertainment',
-            'description' => 'TVs, computers, speakers, etc...',
-            'image' => Storage::url('/images/categories/entertainment.jpg')
+            'image_path' => '/storage/categories/entertainment.jpg'
 
         ]);
         Category::create([
             'name' => 'Fabrics',
-            'description' => 'Bedding, curtains, towels, etc...',
-            'image' => Storage::url('/images/categories/fabrics.jpg')
+            'image_path' => '/storage/categories/fabrics.jpg'
         ]);
         Category::create([
             'name' => 'Appliances',
-            'description' => 'Refrigerators, dishwashers, etc...',
-            'image' => Storage::url('/images/categories/appliances.jpg')
+            'image_path' => '/storage/categories/appliances.jpg'
         ]);
         Category::create([
-            'name' => 'Kitchenware',
-            'description' => 'Utensils, cookware, dining sets, etc...',
-            'image' => Storage::url('/images/categories/kitchenware.jpg')
-        ]);
-        Category::create([
-            'name' => 'Plumbing Fixtures',
-            'description' => 'Sinks, faucets, bathtubs, etc...',
-            'image' => Storage::url('/images/categories/plumbing.jpeg'),
+            'name' => 'Fixtures',
+            'image_path' => '/storage/categories/plumbing.jpeg',
         ]);
         Category::create([
             'name' => 'Storage solutions',
-            'description' => 'Shelves, cabinets, baskets, etc...',
-            'image' => Storage::url('/images/categories/storage.png')
+            'image_path' => '/storage/categories/storage.png'
         ]);
         Category::create([
             'name' => 'Outdoor & Gardening',
-            'description' => 'Patio furniture, grills, garden tools, etc...',
-            'image' => Storage::url('/images/categories/gardening.jpg')
+            'image_path' => '/storage/categories/gardening.jpg'
         ]);
         Category::create([
             'name' => 'Hardware & Tools',
-            'description' => 'Hammers, screwdrivers, cleaning supplies, etc...',
-            'image' => Storage::url('/images/categories/hardware.jpg')
+            'image_path' => '/storage/categories/hardware.jpg'
         ]);
         Category::create([
             'name' => 'Home Improvement',
-            'description' => 'Doors, blinds, tiles, etc...',
-            'image' => Storage::url('/images/categories/improvement.jpeg')
+            'image_path' => '/storage/categories/improvement.jpeg'
         ]);
         Category::create([
             'name' => 'Personal Care & Hygiene',
-            'description' => 'Toiletries, grooming tools, etc...',
-            'image' => Storage::url('/images/categories/hygiene.jpg')
+            'image_path' => '/storage/categories/hygiene.jpg'
         ]);
+    }
+
+    /**
+     * Copy seeder images to storage directory
+     */
+    private function copySeederImages(): void
+    {
+        $sourceDir = database_path('seeders/images/categories');
+        $targetDir = storage_path('app/public/categories');
+
+        // Create target directory if it doesn't exist
+        if (!File::exists($targetDir)) {
+            File::makeDirectory($targetDir, 0755, true);
+        }
+
+        // Copy all images from seeder directory to storage
+        if (File::exists($sourceDir)) {
+            $files = File::files($sourceDir);
+            foreach ($files as $file) {
+                $filename = $file->getFilename();
+                $targetPath = $targetDir . DIRECTORY_SEPARATOR . $filename;
+
+                // Only copy if file doesn't exist or is different
+                if (!File::exists($targetPath) || File::hash($file->getPathname()) !== File::hash($targetPath)) {
+                    File::copy($file->getPathname(), $targetPath);
+                    $this->command->info("Copied category image: {$filename}");
+                }
+            }
+        } else {
+            $this->command->warn("Seeder images directory not found: {$sourceDir}");
+        }
     }
 }

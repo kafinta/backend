@@ -40,13 +40,8 @@ return [
             'driver' => 'session',
             'provider' => 'users',
         ],
-        
-        'users-web' => [
-            'driver' => 'session',
-            'provider' => 'users',
-        ],
 
-        'users-api' => [
+        'sanctum' => [
             'driver' => 'sanctum',
             'provider' => 'users',
         ],

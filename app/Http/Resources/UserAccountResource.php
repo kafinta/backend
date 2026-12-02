@@ -14,6 +14,14 @@ class UserAccountResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        return parent::toArray($request);
+        return [
+            'id' => $this->id,
+            'username' => $this->username,
+            'email' => $this->email,
+            'phone_number' => $this->phone_number,
+            'profile_picture' => $this->profile_picture,
+            'email_verified_at' => $this->email_verified_at,
+            'roles' => $this->roles->pluck('slug'),
+        ];
     }
 }

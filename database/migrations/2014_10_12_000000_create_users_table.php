@@ -13,12 +13,26 @@ return new class extends Migration
     {
         Schema::create('users', function (Blueprint $table) {
             $table->id();
+
             $table->string('email')->unique();
-            $table->string('username');
+            $table->string('username')->unique();
+            $table->string('phone_number')->nullable();
+            $table->string('profile_picture')->nullable();
             $table->timestamp('email_verified_at')->nullable();
-            $table->string('password');
+            $table->string('password')->nullable();
+
+            // OAuth fields
+            $table->string('provider')->nullable();
+            $table->string('provider_id')->nullable();
+            $table->text('provider_token')->nullable();
+            $table->text('provider_refresh_token')->nullable();
+            $table->timestamp('provider_token_expires_at')->nullable();
+
             $table->rememberToken();
             $table->timestamps();
+
+            $table->index(['provider', 'provider_id']);
+            $table->index('provider_id');
         });
     }
 

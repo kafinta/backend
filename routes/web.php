@@ -16,6 +16,3 @@ use Illuminate\Support\Facades\Route;
 Route::get('/', function () {
     return view('welcome');
 });
-
-Route::post('/user/auth/login', 'UserController@login');
-Route::post('/user/auth/signup', 'UserController@signup');
