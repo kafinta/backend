@@ -208,8 +208,10 @@ class SellerController extends ImprovedController
             $seller->id_number = $cleanedData['id_number'] ?? null;
             $seller->id_document = $primaryDocumentPath;
 
-            // Mark KYC as verified
-            $seller->kyc_verified_at = now();
+            // Set status to pending — admin must approve before kyc_verified_at is set
+            $seller->kyc_status = 'pending';
+            $seller->kyc_verified_at = null;
+            $seller->kyc_rejection_reason = null;
             $seller->save();
 
             return $this->respondWithSuccess('KYC verification submitted successfully', 200, [
@@ -727,5 +729,102 @@ class SellerController extends ImprovedController
 
             return $this->respondWithError('Error updating social media: ' . $e->getMessage(), 500);
         }
+    }
+
+    // ===== ADMIN KYC REVIEW =====
+
+    /**
+     * List sellers with pending KYC submissions.
+     * Admin only. GET /api/admin/kyc/pending
+     */
+    public function kycPending(Request $request)
+    {
+        $perPage = min((int) $request->input('per_page', 20), 100);
+
+        $sellers = Seller::where('kyc_status', 'pending')
+            ->with('user:id,username,email')
+            ->orderBy('updated_at', 'asc') // oldest submission first
+            ->paginate($perPage);
+
+        return $this->respondWithSuccess('Pending KYC submissions retrieved', 200, [
+            'sellers' => $sellers->items(),
+            'pagination' => [
+                'current_page'   => $sellers->currentPage(),
+                'last_page'      => $sellers->lastPage(),
+                'per_page'       => $sellers->perPage(),
+                'total'          => $sellers->total(),
+                'has_more_pages' => $sellers->hasMorePages(),
+            ],
+        ]);
+    }
+
+    /**
+     * Approve a seller's KYC submission.
+     * Admin only. POST /api/admin/kyc/{seller}/approve
+     */
+    public function kycApprove(Seller $seller)
+    {
+        if ($seller->kyc_status !== 'pending') {
+            return $this->respondWithError(
+                "Cannot approve: KYC status is '{$seller->kyc_status}', expected 'pending'.",
+                422
+            );
+        }
+
+        $seller->update([
+            'kyc_status'           => 'approved',
+            'kyc_verified_at'      => now(),
+            'kyc_rejection_reason' => null,
+            'is_verified'          => true,
+        ]);
+
+        Log::info('KYC approved', ['seller_id' => $seller->id, 'admin_id' => auth()->id()]);
+
+        return $this->respondWithSuccess('KYC approved successfully', 200, [
+            'seller_id'       => $seller->id,
+            'kyc_status'      => $seller->kyc_status,
+            'kyc_verified_at' => $seller->kyc_verified_at,
+        ]);
+    }
+
+    /**
+     * Reject a seller's KYC submission.
+     * Admin only. POST /api/admin/kyc/{seller}/reject
+     */
+    public function kycReject(Request $request, Seller $seller)
+    {
+        $validator = Validator::make($request->all(), [
+            'reason' => 'required|string|max:1000',
+        ]);
+
+        if ($validator->fails()) {
+            return $this->respondWithError($validator->errors(), 422);
+        }
+
+        if ($seller->kyc_status !== 'pending') {
+            return $this->respondWithError(
+                "Cannot reject: KYC status is '{$seller->kyc_status}', expected 'pending'.",
+                422
+            );
+        }
+
+        $seller->update([
+            'kyc_status'           => 'rejected',
+            'kyc_verified_at'      => null,
+            'kyc_rejection_reason' => $request->input('reason'),
+            'is_verified'          => false,
+        ]);
+
+        Log::info('KYC rejected', [
+            'seller_id' => $seller->id,
+            'admin_id'  => auth()->id(),
+            'reason'    => $request->input('reason'),
+        ]);
+
+        return $this->respondWithSuccess('KYC rejected', 200, [
+            'seller_id'            => $seller->id,
+            'kyc_status'           => $seller->kyc_status,
+            'kyc_rejection_reason' => $seller->kyc_rejection_reason,
+        ]);
     }
 }
