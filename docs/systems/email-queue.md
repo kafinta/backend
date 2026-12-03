@@ -49,7 +49,7 @@ For production, use a process manager like Supervisor to keep queue workers runn
 ```ini
 [program:kafinta-queue-worker]
 process_name=%(program_name)s_%(process_num)02d
-command=php /path/to/kafinta/artisan queue:work --sleep=3 --tries=3 --max-time=3600
+command=php /path/to/kafinta/artisan queue:work --queue=high,default --sleep=3 --tries=3 --timeout=60 --max-time=3600
 autostart=true
 autorestart=true
 stopasgroup=true
@@ -60,6 +60,22 @@ redirect_stderr=true
 stdout_logfile=/path/to/kafinta/storage/logs/worker.log
 stopwaitsecs=3600
 ```
+
+### Render Background Worker
+
+Create a separate Render **Background Worker** using the same repository and
+Dockerfile as the web service. Set its start command to:
+
+```bash
+sh scripts/queue-worker.sh
+```
+
+Set `QUEUE_CONNECTION=database` on both the web service and worker, and give
+both services the same PostgreSQL connection settings. Leave the web service
+port at Render's default `10000`. The web container runs migrations on startup;
+the jobs-table migration must complete before queued jobs can be processed. This
+command runs continuously, checks the `high` queue before `default`, and
+processes queued jobs until Render stops or restarts the worker.
 
 ## Email Job Features
 
