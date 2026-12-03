@@ -1,4 +1,4 @@
-FROM php:8.3-fpm-alpine
+FROM php:8.4-fpm-alpine
 
 # System packages and PHP extensions
 RUN apk add --no-cache bash curl icu-libs libpq libzip nginx oniguruma supervisor \
