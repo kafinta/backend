@@ -6,7 +6,7 @@ use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use App\Models\Category;
 use App\Models\Location;
-use App\Models\SubCategory;
+use App\Models\Subcategory;
 
 class SubcategorySeeder extends Seeder
 {
