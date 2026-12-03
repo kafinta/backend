@@ -72,9 +72,11 @@ sh scripts/queue-worker.sh
 
 Set `QUEUE_CONNECTION=database` on both the web service and worker, and give
 both services the same PostgreSQL connection settings. Leave the web service
-port at Render's default `10000`. The web container runs migrations on startup;
-the jobs-table migration must complete before queued jobs can be processed. This
-command runs continuously, checks the `high` queue before `default`, and
+port at Render's default `10000`. The web container runs migrations on startup
+and seeds initial data only while the categories table is empty; if seeding
+fails, its database transaction rolls back so a later restart can safely retry.
+The jobs-table migration must complete before queued jobs can be processed.
+This command runs continuously, checks the `high` queue before `default`, and
 processes queued jobs until Render stops or restarts the worker.
 
 ## Email Job Features
