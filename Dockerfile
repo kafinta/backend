@@ -1,7 +1,7 @@
 FROM php:8.3-fpm-alpine
 
 # System packages and PHP extensions
-RUN apk add --no-cache bash curl icu-libs libonig libpq libzip nginx oniguruma supervisor \
+RUN apk add --no-cache bash curl icu-libs libpq libzip nginx oniguruma supervisor \
     && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS curl-dev icu-dev libzip-dev oniguruma-dev postgresql-dev \
     && docker-php-ext-install curl intl mbstring opcache pdo_mysql pdo_pgsql zip \
     && apk del .build-deps
