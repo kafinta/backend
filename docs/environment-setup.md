@@ -58,6 +58,9 @@ FRONTEND_URL=http://localhost:3000
 ADMIN_URL=http://localhost:3001
 ```
 
+Paystack uses `FRONTEND_URL` for its return redirect by default. Set
+`PAYSTACK_FRONTEND_URL` only to override that destination.
+
 ## Development Setup
 
 ### 1. Clone and Install

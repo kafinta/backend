@@ -11,9 +11,12 @@ The Nuxt app may stay on `http://localhost:3000`. Laravel CORS already covers th
 Update the backend `.env` whenever the tunnel URL changes:
 
 ```env
+FRONTEND_URL=http://localhost:3000
 PAYSTACK_CALLBACK_URL="https://YOUR-TUNNEL/api/payments/paystack/callback"
-PAYSTACK_FRONTEND_URL=http://localhost:3000
 ```
+
+Paystack redirects to `FRONTEND_URL` by default. Set `PAYSTACK_FRONTEND_URL`
+only if its redirect destination should differ from the app's frontend URL.
 
 Configure this Paystack webhook URL:
 
