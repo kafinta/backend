@@ -33,7 +33,7 @@ php artisan optimize
 ```
 
 ### Queue Workers
-- [ ] Supervisor configured for queue workers
+- [ ] Queue worker configured (Render Background Worker or Supervisor)
 - [ ] Queue monitoring set up
 - [ ] Failed job handling configured
 - [ ] Worker restart mechanism in place
@@ -56,6 +56,7 @@ chown -R www-data:www-data storage bootstrap/cache
 - [ ] Migrations run: `php artisan migrate`
 - [ ] Seeders run: `php artisan db:seed`
 - [ ] Database indexes optimized
+- [ ] Catalog seeders run only once on a new database; they are not idempotent
 
 ## 🔧 System Configuration
 
