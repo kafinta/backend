@@ -33,7 +33,9 @@ class SubcategoryResource extends JsonResource
                         'display_order'        => $attribute->pivot->display_order ?? 0,
                         'is_required'          => (bool) ($attribute->pivot->is_required ?? false),
                         'is_filterable'        => (bool) ($attribute->pivot->is_filterable ?? false),
-                        'values'               => AttributeValueResource::collection($attribute->whenLoaded('values')),
+                        'values'               => $attribute->relationLoaded('values')
+                            ? AttributeValueResource::collection($attribute->values)
+                            : [],
                     ];
                 });
             }),

@@ -2561,7 +2561,8 @@ class AttributeValueSeeder extends Seeder
 
                     if ($attribute) {
                         // Attach attribute to subcategory
-                        $subcategory->attributes()->syncWithoutDetaching($attribute);
+                        $subcategory->attributes()->syncWithoutDetaching([$attribute->id]);
+                        $subcategory->attributes()->updateExistingPivot($attribute->id, ['is_filterable' => true]);
 
                         // Attach all values of this global attribute to the subcategory
                         $globalAttributeValues = AttributeValue::where('attribute_id', $attribute->id)->get();
@@ -2592,7 +2593,8 @@ class AttributeValueSeeder extends Seeder
                 ]);
 
                 // Attach attribute to subcategory
-                $subcategory->attributes()->syncWithoutDetaching($attribute);
+                $subcategory->attributes()->syncWithoutDetaching([$attribute->id]);
+                $subcategory->attributes()->updateExistingPivot($attribute->id, ['is_filterable' => true]);
 
                 // Create or use values
                 if (isset($attributeConfig['values'])) {
