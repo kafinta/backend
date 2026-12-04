@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Routing\UrlGenerator;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use App\Services\FileService;
@@ -16,6 +17,8 @@ use App\Services\CartService;
 use App\Services\OrderService;
 use App\Services\SellerOrderService;
 use App\Services\NotificationService;
+use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Component\Mailer\Bridge\Brevo\Transport\BrevoApiTransport;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -84,6 +87,16 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(UrlGenerator $url)
     {
+        Mail::extend('brevo', function (array $config) {
+            $apiKey = $config['api_key'] ?? null;
+
+            if (! is_string($apiKey) || trim($apiKey) === '') {
+                throw new \InvalidArgumentException('A Brevo API key is required when using the Brevo mailer.');
+            }
+
+            return new BrevoApiTransport($apiKey, HttpClient::create());
+        });
+
         if (env('APP_ENV') == 'production') {
             $url->forceScheme('https');
         }

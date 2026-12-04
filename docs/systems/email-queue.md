@@ -6,11 +6,27 @@ The email system now uses Laravel's queue system to ensure reliable email delive
 
 ## Configuration
 
-### Environment Variables
+### Brevo API
+
+The app's Laravel mailables use Brevo's API transport when `MAIL_MAILER=brevo`.
+Set these variables on the Render web service:
 
 ```env
+MAIL_MAILER=brevo
+BREVO_API_KEY=<Brevo v3 API key>
+MAIL_FROM_ADDRESS=<verified Brevo sender email>
+MAIL_FROM_NAME=Kafinta
 QUEUE_CONNECTION=database
 ```
+
+The sender must be verified in Brevo. Authenticate your domain with Brevo's DNS
+records when sending from a custom domain. The API key is a secret; store it in
+Render's environment settings, not in source control. The SMTP host, port,
+username, and password are not used by this mailer.
+
+The API transport uses HTTPS and preserves the existing Laravel mailables and
+queued email jobs. A separate queue worker is not needed beyond the co-located
+worker configured for the Render web service below.
 
 ### Queue Priorities
 
