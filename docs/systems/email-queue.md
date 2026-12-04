@@ -61,24 +61,23 @@ stdout_logfile=/path/to/kafinta/storage/logs/worker.log
 stopwaitsecs=3600
 ```
 
-### Render Background Worker
+### Render Web Service
 
-Create a separate Render **Background Worker** using the same repository and
-Dockerfile as the web service. Set its start command to:
+The Docker web service's Supervisor starts one queue worker alongside PHP-FPM
+and Nginx; it uses `scripts/queue-worker.sh`. This avoids a separate Render
+Background Worker service. Set `QUEUE_CONNECTION=database` and use the same
+PostgreSQL connection settings already configured on the web service. Keep the
+web service port at Render's default `10000`.
 
-```bash
-sh scripts/queue-worker.sh
-```
+The startup script runs database migrations before starting Supervisor, so the
+`jobs` table is ready before the worker begins. The worker checks the `high`
+queue before `default` and processes queued jobs until the service stops or
+restarts. It shares the web instance's memory and CPU.
 
-Set `QUEUE_CONNECTION=database` on both the web service and worker, and give
-both services the same PostgreSQL connection settings. Leave the web service
-port at Render's default `10000`. The web container runs migrations and copies
-bundled catalog images into public storage on every start. It seeds initial data
-only while the categories table is empty; if seeding fails, its database
-transaction rolls back so a later restart can safely retry. The jobs-table
-migration must complete before queued jobs can be processed. This command runs
-continuously, checks the `high` queue before `default`, and
-processes queued jobs until Render stops or restarts the worker.
+Render's Free web services spin down after 15 minutes without inbound traffic.
+When the web service is asleep, the co-located worker also stops; queued emails
+will wait until the service wakes again. Use a paid, separate Background Worker
+if email processing must continue while the web service is idle.
 
 ## Email Job Features
 
