@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\Variant;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -15,9 +16,9 @@ class SellerOrderService
     /**
      * Get all orders containing products sold by the authenticated seller
      *
-     * @return \Illuminate\Database\Eloquent\Collection
+     * @return Collection<int, Order>
      */
-    public function getSellerOrders()
+    public function getSellerOrders(): Collection
     {
         $sellerId = Auth::id();
 
@@ -25,7 +26,7 @@ class SellerOrderService
         $sellerProductIds = Product::where('user_id', $sellerId)->pluck('id')->toArray();
 
         if (empty($sellerProductIds)) {
-            return collect();
+            return new Collection();
         }
 
         // Find all order items containing the seller's products
