@@ -2,6 +2,11 @@
 
 use Laravel\Sanctum\Sanctum;
 
+$frontendUrl = parse_url(env('FRONTEND_URL', 'http://localhost:3000'));
+$frontendStatefulDomain = is_array($frontendUrl) && isset($frontendUrl['host'])
+    ? $frontendUrl['host'].(isset($frontendUrl['port']) ? ':'.$frontendUrl['port'] : '')
+    : '';
+
 return [
 
     /*
@@ -16,9 +21,10 @@ return [
     */
 
     'stateful' => explode(',', env('SANCTUM_STATEFUL_DOMAINS', sprintf(
-        '%s%s',
+        '%s%s%s',
         'localhost,localhost:3000,localhost:8000,127.0.0.1,127.0.0.1:3000,127.0.0.1:8000,::1',
-        env('APP_URL') ? ','.parse_url(env('APP_URL'), PHP_URL_HOST) : ''
+        env('APP_URL') ? ','.parse_url(env('APP_URL'), PHP_URL_HOST) : '',
+        $frontendStatefulDomain ? ','.$frontendStatefulDomain : ''
     ))),
 
     /*

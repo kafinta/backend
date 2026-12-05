@@ -47,6 +47,14 @@ SESSION_PATH=/
 SESSION_DOMAIN=null
 ```
 
+Leave `SESSION_DOMAIN` unset (or `null`) to issue a host-only cookie for the
+API host. Sanctum automatically adds the host and optional port from
+`FRONTEND_URL` to its stateful domains, so a separate
+`SANCTUM_STATEFUL_DOMAINS` value is not needed for the configured frontend.
+This does not make cross-site cookies reliable when the frontend and API are
+hosted on different sites; use a shared custom domain or a same-origin API
+proxy for browser-based Sanctum authentication.
+
 ### Cache Configuration
 ```env
 CACHE_DRIVER=file
