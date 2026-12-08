@@ -21,6 +21,8 @@ use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\VerificationTokenController;
 use App\Http\Controllers\SocialAuthController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\RefundController;
+use App\Http\Controllers\PayoutController;
 
 
 
@@ -125,6 +127,7 @@ Route::get('/verify-email/{token}', [UserController::class, 'verifyEmailToken'])
 Route::post('/verify-email/code', [UserController::class, 'verifyEmailCode'])->name('verify.email.code');
 
 // Two-Factor Authentication Routes
+Route::middleware(['throttle:6,1'])->post('/2fa/challenge', [UserController::class, 'verifyTwoFactorChallenge'])->name('2fa.challenge');
 Route::middleware(['auth:sanctum,web'])->prefix('2fa')->group(function () {
     Route::post('/enable', [UserController::class, 'enableTwoFactor'])->name('2fa.enable');
     Route::post('/disable', [UserController::class, 'disableTwoFactor'])->name('2fa.disable');
@@ -282,6 +285,21 @@ Route::middleware(['auth:sanctum,web'])->group(function () {
         });
     });
 
+    // Seller Order Management Alias (/api/seller/orders)
+    Route::prefix('seller/orders')->group(function () {
+        Route::get('/', [SellerOrderController::class, 'index'])->name('seller-alias.orders.index');
+        Route::get('/{id}', [SellerOrderController::class, 'show'])->name('seller-alias.orders.show');
+        Route::put('/{id}/status', [SellerOrderController::class, 'updateStatus'])->name('seller-alias.orders.update-status');
+    });
+
+    // Seller Earnings & Payouts
+    Route::prefix('seller')->middleware(['role:seller|admin'])->group(function () {
+        Route::get('/earnings', [PayoutController::class, 'earnings'])->name('seller.earnings.index');
+        Route::get('/earnings/summary', [PayoutController::class, 'summary'])->name('seller.earnings.summary');
+        Route::get('/payouts', [PayoutController::class, 'index'])->name('seller.payouts.index');
+        Route::post('/payouts', [PayoutController::class, 'store'])->name('seller.payouts.store');
+    });
+
     // Notification routes — available to all authenticated users (buyers and sellers)
     Route::prefix('notifications')->group(function () {
         Route::get('/', [NotificationController::class, 'index'])->name('notifications.index');
@@ -346,6 +364,12 @@ Route::middleware(['auth:sanctum,web'])->group(function () {
             ->where('orderNumber', 'ORD[A-Z0-9]{14}')
             ->middleware('throttle:10,1')
             ->name('orders.cancel');
+
+        // Request a refund for a paid order
+        Route::post('/{orderNumber}/refund', [RefundController::class, 'requestRefund'])
+            ->where('orderNumber', 'ORD[A-Z0-9]{14}')
+            ->middleware('throttle:5,1')
+            ->name('orders.refund');
     });
 });
 
@@ -416,6 +440,25 @@ Route::middleware(['auth:sanctum', 'role:admin'])->group(function () {
         Route::post('/{seller}/approve', [SellerController::class, 'kycApprove'])->name('admin.kyc.approve');
         Route::post('/{seller}/reject', [SellerController::class, 'kycReject'])->name('admin.kyc.reject');
     });
+
+    // Refund review
+    Route::prefix('admin/refunds')->group(function () {
+        Route::get('/pending', [RefundController::class, 'pending'])->name('admin.refunds.pending');
+        Route::post('/{refund}/approve', [RefundController::class, 'approve'])->name('admin.refunds.approve');
+        Route::post('/{refund}/reject', [RefundController::class, 'reject'])->name('admin.refunds.reject');
+    });
+
+    // Payout processing
+    Route::prefix('admin/payouts')->group(function () {
+        Route::get('/pending', [PayoutController::class, 'pending'])->name('admin.payouts.pending');
+        Route::post('/{payout}/process', [PayoutController::class, 'process'])->name('admin.payouts.process');
+        Route::post('/{payout}/complete', [PayoutController::class, 'complete'])->name('admin.payouts.complete');
+        Route::post('/{payout}/fail', [PayoutController::class, 'fail'])->name('admin.payouts.fail');
+    });
+
+    // Review moderation
+    Route::post('/admin/reviews/{id}/moderate', [\App\Http\Controllers\ReviewController::class, 'moderate'])
+        ->name('admin.reviews.moderate');
 });
 
 // ===== CONVENIENCE BROWSE ROUTES =====

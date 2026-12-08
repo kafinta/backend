@@ -115,11 +115,18 @@ class UserController extends ImprovedController
                 if (!$result['success']) {
                     return $this->respondWithError('Failed to send two-factor code', 500);
                 }
-                
+
+                $challengeToken = Str::random(64);
+                \Illuminate\Support\Facades\Cache::put("2fa_challenge_{$challengeToken}", [
+                    'user_id' => $user->id,
+                    'remember_me' => (bool) $request->remember_me,
+                ], now()->addMinutes(10));
+
                 // Return partial success - user needs to verify 2FA
                 return $this->respondWithSuccess('Two-factor code sent to your email', 200, [
                     'requires_2fa' => true,
                     'user_id' => $user->id,
+                    'challenge_token' => $challengeToken,
                     'expires_at' => $result['expires_at']
                 ]);
             }
@@ -878,6 +885,77 @@ class UserController extends ImprovedController
             ]);
         } catch (\Exception $e) {
             return $this->respondWithError('Error verifying two-factor code: ' . $e->getMessage(), 500);
+        }
+    }
+
+    /**
+     * Verify two-factor login challenge (unauthenticated pre-login step).
+     * POST /api/2fa/challenge
+     */
+    public function verifyTwoFactorChallenge(Request $request)
+    {
+        try {
+            $validator = Validator::make($request->all(), [
+                'challenge_token' => 'required|string',
+                'code' => 'required|string',
+            ]);
+
+            if ($validator->fails()) {
+                return $this->respondWithValidationError($validator->errors(), 422);
+            }
+
+            $challengeKey = '2fa_challenge_' . $request->input('challenge_token');
+            $challenge = \Illuminate\Support\Facades\Cache::get($challengeKey);
+
+            if (!$challenge || empty($challenge['user_id'])) {
+                return $this->respondWithError('Invalid or expired 2FA challenge.', 401);
+            }
+
+            $user = User::find($challenge['user_id']);
+            if (!$user || !$user->two_factor_enabled) {
+                return $this->respondWithError('Invalid 2FA challenge.', 401);
+            }
+
+            $code = trim((string) $request->input('code'));
+            $verified = false;
+
+            if (strlen($code) === 6 && ctype_digit($code)) {
+                $result = $this->emailService->verifyTwoFactorCode($user, $code);
+                if (!$result['success']) {
+                    return $this->respondWithError($result['message'], 400, [
+                        'attempts_remaining' => $result['attempts_remaining'] ?? null,
+                    ]);
+                }
+                $verified = true;
+            } else {
+                // Allow single-use recovery code verification
+                $recoveryCodes = json_decode($user->two_factor_recovery_codes ?? '[]', true) ?: [];
+                $matchedIndex = array_search(strtoupper($code), $recoveryCodes, true);
+                if ($matchedIndex !== false) {
+                    unset($recoveryCodes[$matchedIndex]);
+                    $user->two_factor_recovery_codes = json_encode(array_values($recoveryCodes));
+                    $user->save();
+                    $verified = true;
+                }
+            }
+
+            if (!$verified) {
+                return $this->respondWithError('Invalid 2FA or recovery code.', 400);
+            }
+
+            \Illuminate\Support\Facades\Cache::forget($challengeKey);
+
+            $remember = !empty($challenge['remember_me']);
+            $minutes = $remember ? 60 * 24 * 30 : 60 * 24;
+            config(['session.lifetime' => $minutes]);
+            $request->session()->regenerate();
+            Auth::guard('web')->login($user, $remember);
+
+            return $this->respondWithSuccess('Two-factor authentication successful', 200, [
+                'user' => new UserAccountResource($user),
+            ]);
+        } catch (\Exception $e) {
+            return $this->respondWithError('Error verifying two-factor challenge: ' . $e->getMessage(), 500);
         }
     }
     

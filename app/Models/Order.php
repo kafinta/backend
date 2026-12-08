@@ -77,6 +77,11 @@ class Order extends Model
         return $this->hasOne(Payment::class);
     }
 
+    public function refunds(): HasMany
+    {
+        return $this->hasMany(Refund::class);
+    }
+
     /**
      * Check if the order is paid.
      */

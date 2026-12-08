@@ -121,7 +121,7 @@ class NotificationService
             'order_id' => $order->id,
             'order_number' => $order->order_number,
             'total' => $order->total,
-            'action_url' => "/orders/{$order->id}"
+            'action_url' => "/orders/{$order->order_number}"
         ];
 
         return $this->createNotification(
@@ -168,7 +168,7 @@ class NotificationService
             'order_number' => $order->order_number,
             'old_status' => $oldStatus,
             'new_status' => $newStatus,
-            'action_url' => "/orders/{$order->id}"
+            'action_url' => "/orders/{$order->order_number}"
         ];
 
         return $this->createNotification(

@@ -89,11 +89,18 @@ class ReviewController extends Controller
         return response()->json(['message' => 'Review deleted successfully.']);
     }
 
-    // Reply to a review
+    // Reply to a review (allowed for product seller, review author, or admin)
     public function reply(Request $request, $reviewId)
     {
-        $parent = Review::findOrFail($reviewId);
+        $parent = Review::with('product')->findOrFail($reviewId);
         $user = Auth::user();
+
+        $isProductSeller = $parent->product && $parent->product->user_id === $user->id;
+        $isReviewAuthor = $parent->user_id === $user->id;
+        if (!$user->isAdmin() && !$isProductSeller && !$isReviewAuthor) {
+            return response()->json(['message' => 'Unauthorized to reply to this review.'], 403);
+        }
+
         $validator = Validator::make($request->all(), [
             'comment' => 'required|string',
         ]);
@@ -114,23 +121,57 @@ class ReviewController extends Controller
         return new \App\Http\Resources\ReviewResource($reply->load('user'));
     }
 
-    // Flag a review
+    // Flag a review (records flag without immediately taking down active reviews unless admin)
     public function flag(Request $request, $id)
     {
         $review = Review::findOrFail($id);
         $user = Auth::user();
+
+        if ($review->user_id === $user->id) {
+            return response()->json(['message' => 'You cannot flag your own review.'], 422);
+        }
+
         $validator = Validator::make($request->all(), [
-            'reason' => 'required|string',
+            'reason' => 'required|string|max:1000',
         ]);
         if ($validator->fails()) {
             return response()->json(['errors' => $validator->errors()], 422);
         }
-        $review->update([
-            'status' => 'flagged',
+
+        $updateData = [
             'flagged_by' => $user->id,
             'flag_reason' => $request->reason,
-        ]);
+        ];
+        if ($user->isAdmin()) {
+            $updateData['status'] = 'flagged';
+        }
+
+        $review->update($updateData);
         return response()->json(['message' => 'Review flagged for moderation.']);
+    }
+
+    // Admin review moderation
+    public function moderate(Request $request, $id)
+    {
+        $review = Review::findOrFail($id);
+        $validator = Validator::make($request->all(), [
+            'status' => 'required|in:active,flagged,removed',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(['errors' => $validator->errors()], 422);
+        }
+
+        $updateData = ['status' => $request->input('status')];
+        if ($updateData['status'] === 'active') {
+            $updateData['flagged_by'] = null;
+            $updateData['flag_reason'] = null;
+        }
+        $review->update($updateData);
+
+        return response()->json([
+            'message' => 'Review moderation status updated.',
+            'review' => new \App\Http\Resources\ReviewResource($review->fresh()->load('user', 'replies.user')),
+        ]);
     }
 
     // Helpful voting

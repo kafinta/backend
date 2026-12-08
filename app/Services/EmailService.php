@@ -101,9 +101,11 @@ class EmailService
         // Store token and code in cache for 24 hours
         Cache::put("verification_token_{$token}", [
             'user_id' => $user->id,
+            'email' => $email,
             'code' => $verificationCode,
             'expires_at' => now()->addHours(24)
         ], now()->addHours(24));
+        Cache::put("verification_code_{$verificationCode}", $token, now()->addHours(24));
 
         return [
             'token' => $token,
@@ -142,11 +144,29 @@ class EmailService
     public function verifyToken(string $token): array
     {
         $tokenData = Cache::get("verification_token_{$token}");
+        $hashedToken = hash('sha256', $token);
+        $dbRecord = null;
 
         if (!$tokenData) {
-            return [
-                'success' => false,
-                'message' => 'Invalid or expired verification token'
+            $dbRecord = EmailVerificationToken::where('token', $hashedToken)->first();
+            if (!$dbRecord) {
+                return [
+                    'success' => false,
+                    'message' => 'Invalid or expired verification token'
+                ];
+            }
+            if ($dbRecord->isExpired()) {
+                $dbRecord->delete();
+                return [
+                    'success' => false,
+                    'message' => 'Verification token has expired'
+                ];
+            }
+            $tokenData = [
+                'user_id' => $dbRecord->user_id,
+                'email' => $dbRecord->email,
+                'code' => $dbRecord->verification_code,
+                'expires_at' => $dbRecord->expires_at,
             ];
         }
 
@@ -166,16 +186,21 @@ class EmailService
             ];
         }
 
+        if (!empty($tokenData['email']) && $user->email !== $tokenData['email']) {
+            $user->email = $tokenData['email'];
+        }
         $user->email_verified_at = now();
         $user->save();
 
         EmailVerificationToken::where('user_id', $user->id)
-            ->where('token', hash('sha256', $token))
+            ->where('token', $hashedToken)
             ->delete();
 
         // Clear both token and code from cache
         Cache::forget("verification_token_{$token}");
-        Cache::forget("verification_code_{$tokenData['code']}");
+        if (!empty($tokenData['code'])) {
+            Cache::forget("verification_code_{$tokenData['code']}");
+        }
 
         return [
             'success' => true,
@@ -276,7 +301,10 @@ class EmailService
                 ];
             }
 
-            // Mark email as verified
+            // Mark email as verified (apply updated email if pending change)
+            if ($verificationToken->email && $user->email !== $verificationToken->email) {
+                $user->email = $verificationToken->email;
+            }
             $user->email_verified_at = now();
             $user->save();
 
@@ -394,30 +422,12 @@ class EmailService
      */
     public function resetPasswordWithToken(string $token, string $password): array
     {
-        $tokenData = Cache::get("password_reset_{$token}");
-
-        if (!$tokenData) {
-            return [
-                'success' => false,
-                'message' => 'Invalid or expired reset token'
-            ];
+        $tokenData = $this->resolvePasswordResetTokenData($token);
+        if (!$tokenData['success']) {
+            return $tokenData;
         }
 
-        if (now()->isAfter($tokenData['expires_at'])) {
-            Cache::forget("password_reset_{$token}");
-            return [
-                'success' => false,
-                'message' => 'Reset token has expired'
-            ];
-        }
-
-        $user = User::find($tokenData['user_id']);
-        if (!$user) {
-            return [
-                'success' => false,
-                'message' => 'User not found'
-            ];
-        }
+        $user = $tokenData['user'];
 
         // Update the password
         $user->password = Hash::make($password);
@@ -429,8 +439,9 @@ class EmailService
             ->delete();
 
         Cache::forget("password_reset_{$token}");
-        Cache::forget("password_reset_code_{$tokenData['code']}");
-        Cache::forget("password_reset_{$token}");
+        if (!empty($tokenData['code'])) {
+            Cache::forget("password_reset_code_{$tokenData['code']}");
+        }
 
         return [
             'success' => true,
@@ -450,14 +461,41 @@ class EmailService
     {
         $token = Cache::get("password_reset_code_{$code}");
 
-        if (!$token) {
+        if ($token) {
+            return $this->resetPasswordWithToken($token, $password);
+        }
+
+        // Fall back to DB row if cache cleared
+        $row = DB::table('password_reset_tokens')
+            ->where('reset_code', $code)
+            ->first();
+
+        if (!$row || now()->subMinutes(60)->isAfter($row->created_at)) {
             return [
                 'success' => false,
                 'message' => 'Invalid or expired reset code'
             ];
         }
 
-        return $this->resetPasswordWithToken($token, $password);
+        $user = User::where('email', $row->email)->first();
+        if (!$user) {
+            return [
+                'success' => false,
+                'message' => 'User not found'
+            ];
+        }
+
+        $user->password = Hash::make($password);
+        $user->save();
+
+        DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+        Cache::forget("password_reset_code_{$code}");
+
+        return [
+            'success' => true,
+            'message' => 'Password reset successfully',
+            'user' => $user,
+        ];
     }
 
 
@@ -470,34 +508,14 @@ class EmailService
      */
     public function verifyPasswordResetToken(string $token): array
     {
-        $tokenData = Cache::get("password_reset_{$token}");
-
-        if (!$tokenData) {
-            return [
-                'success' => false,
-                'message' => 'Invalid or expired reset token'
-            ];
-        }
-
-        if (now()->isAfter($tokenData['expires_at'])) {
-            Cache::forget("password_reset_{$token}");
-            return [
-                'success' => false,
-                'message' => 'Reset token has expired'
-            ];
-        }
-
-        $user = User::find($tokenData['user_id']);
-        if (!$user) {
-            return [
-                'success' => false,
-                'message' => 'User not found'
-            ];
+        $tokenData = $this->resolvePasswordResetTokenData($token);
+        if (!$tokenData['success']) {
+            return $tokenData;
         }
 
         return [
             'success' => true,
-            'email' => $user->email
+            'email' => $tokenData['user']->email
         ];
     }
 
@@ -511,14 +529,66 @@ class EmailService
     {
         $token = Cache::get("password_reset_code_{$code}");
 
-        if (!$token) {
+        if ($token) {
+            return $this->verifyPasswordResetToken($token);
+        }
+
+        $row = DB::table('password_reset_tokens')
+            ->where('reset_code', $code)
+            ->first();
+
+        if (!$row || now()->subMinutes(60)->isAfter($row->created_at)) {
             return [
                 'success' => false,
                 'message' => 'Invalid or expired reset code'
             ];
         }
 
-        return $this->verifyPasswordResetToken($token);
+        return [
+            'success' => true,
+            'email' => $row->email
+        ];
+    }
+
+    /**
+     * Resolve a password reset token from cache with DB fallback.
+     */
+    protected function resolvePasswordResetTokenData(string $token): array
+    {
+        $tokenData = Cache::get("password_reset_{$token}");
+
+        if ($tokenData) {
+            if (now()->isAfter($tokenData['expires_at'])) {
+                Cache::forget("password_reset_{$token}");
+                return ['success' => false, 'message' => 'Reset token has expired'];
+            }
+
+            $user = User::find($tokenData['user_id']);
+            if (!$user) {
+                return ['success' => false, 'message' => 'User not found'];
+            }
+
+            return ['success' => true, 'user' => $user, 'code' => $tokenData['code'] ?? null];
+        }
+
+        $rows = DB::table('password_reset_tokens')->get();
+        foreach ($rows as $row) {
+            if (Hash::check($token, $row->token)) {
+                if (now()->subMinutes(60)->isAfter($row->created_at)) {
+                    DB::table('password_reset_tokens')->where('email', $row->email)->delete();
+                    return ['success' => false, 'message' => 'Reset token has expired'];
+                }
+
+                $user = User::where('email', $row->email)->first();
+                if (!$user) {
+                    return ['success' => false, 'message' => 'User not found'];
+                }
+
+                return ['success' => true, 'user' => $user, 'code' => $row->reset_code];
+            }
+        }
+
+        return ['success' => false, 'message' => 'Invalid or expired reset token'];
     }
 
     /**

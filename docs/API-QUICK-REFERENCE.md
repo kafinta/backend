@@ -21,11 +21,10 @@ const fetchOptions = {
 ```javascript
 POST /api/user/signup
 {
-  "name": "John Doe",
   "username": "johndoe",
-  "email": "john@example.com", 
-  "password": "password123",
-  "password_confirmation": "password123"
+  "email": "john@example.com",
+  "password": "Password1!", // min 8 chars, upper, lower, number, special char
+  "phone_number": "+2348000000000" // optional
 }
 ```
 
@@ -33,8 +32,16 @@ POST /api/user/signup
 ```javascript
 POST /api/user/login
 {
-  "login": "john@example.com", // email or username
-  "password": "password123"
+  "email": "john@example.com",
+  "password": "Password1!",
+  "remember_me": true // optional
+}
+
+// If requires_2fa === true, complete login with:
+POST /api/2fa/challenge
+{
+  "challenge_token": "challenge_token_from_login",
+  "code": "123456" // 6-digit email code or 10-char recovery code
 }
 ```
 
@@ -50,25 +57,33 @@ POST /api/verify-email/token
 { "token": "verification_token" }
 
 // With 6-digit code
-POST /api/verify-email/code  
+POST /api/verify-email/code
 { "code": "123456" }
 
-// Resend verification
+// Resend verification (authenticated)
 POST /api/user/resend-verification-email
 ```
 
 ### Password Reset
 ```javascript
 // Request reset
-POST /api/password/forgot
+POST /api/forgot-password
 { "email": "john@example.com" }
 
 // Reset with token
-POST /api/password/reset/token
+POST /api/reset-password/token
 {
   "token": "reset_token",
-  "password": "newpassword",
-  "password_confirmation": "newpassword"
+  "password": "NewPassword1!",
+  "password_confirmation": "NewPassword1!"
+}
+
+// Reset with 6-digit code
+POST /api/reset-password/code
+{
+  "code": "123456",
+  "password": "NewPassword1!",
+  "password_confirmation": "NewPassword1!"
 }
 ```
 
@@ -83,8 +98,8 @@ GET /api/user/profile
 ```javascript
 PUT /api/user/profile
 {
-  "name": "Updated Name",
-  "bio": "Updated bio"
+  "username": "johndoe_updated",
+  "phone_number": "+2348000000000"
 }
 ```
 
@@ -94,113 +109,141 @@ POST /api/user/profile/upload-picture
 // FormData with 'profile_picture' file
 ```
 
-## 🛍️ Products
+## 🛍️ Products & Variants
 
 ### Get Products (with filtering)
 ```javascript
-GET /api/products?subcategory_id=1&search=chair&min_price=50&max_price=500&per_page=20&page=1
+GET /api/products?category_id=1&subcategory_id=1&location_id[]=1&search=chair&min_price=50&max_price=500&per_page=20&page=1
 
 // Available filters:
-// - subcategory_id: Filter by subcategory
-// - search: Search in name/description
-// - location_id: Filter by location
+// - category_id: Filter by category
+// - subcategory_id: Single ID or array (subcategory_id[])
+// - location_id: Room ID or array (location_id[])
+// - search / keyword: Search product name
 // - min_price, max_price: Price range
-// - sort_by: price, created_at, name
-// - sort_order: asc, desc
-// - per_page: Items per page (default: 15)
+// - is_featured: boolean
+// - seller_id: Seller user ID
+// - stock_status: in_stock | out_of_stock
+// - attributes: attributes[attrId][]=valId or attributes[attrId][min]=&attributes[attrId][max]=
+// - sort_by: name | price | created_at | updated_at | relevance
+// - sort_direction: asc | desc
+// - per_page: Items per page (default: 15, max: 100)
 // - page: Page number
 ```
 
-### Get Single Product
+### Ranked Home Products
+```javascript
+GET /api/products/top
+GET /api/products/trending
+GET /api/products/featured
+```
+
+### Get Single Product & Variants
 ```javascript
 GET /api/products/{id}
-// or
 GET /api/products/slug/{slug}
-```
-
-### Get Product Attributes
-```javascript
 GET /api/products/{id}/attributes
+GET /api/products/{id}/variants
+GET /api/products/variants/{variantId}
 ```
 
-## 📂 Categories & Locations
+## 📂 Categories, Rooms & Subcategories
 
-### Get Categories
 ```javascript
 GET /api/categories
-```
-
-### Get Locations
-```javascript
+GET /api/categories/{id}/products
 GET /api/locations
-```
-
-### Get Subcategories
-```javascript
-GET /api/subcategories
-// Optional filters: ?category_id=1&location_id=2
+GET /api/locations/{id}/categories
+GET /api/locations/{id}/products
+GET /api/subcategories?category_id=1
 ```
 
 ## 🛒 Shopping Cart
 
-### View Cart
 ```javascript
+// View Cart (guest or authenticated)
 GET /api/cart
-// Works for both guests and authenticated users
-```
 
-### Add to Cart
-```javascript
-POST /api/cart/add
+// Add to Cart (product_id OR variant_id)
+POST /api/cart/items
 {
   "product_id": 1,
-  "variant_id": 2, // optional
   "quantity": 1
 }
-```
 
-### Update Cart Item
-```javascript
+// Update Cart Item
 PUT /api/cart/items/{item_id}
 { "quantity": 3 }
-```
 
-### Remove from Cart
-```javascript
+// Remove from Cart
 DELETE /api/cart/items/{item_id}
+
+// Clear Cart
+DELETE /api/cart
+
+// Merge guest cart after login (authenticated)
+POST /api/cart/transfer
 ```
 
-### Clear Cart
-```javascript
-DELETE /api/cart/clear
-```
+## 📦 Checkout, Orders & Refunds
 
-## 📦 Orders
-
-### Checkout
 ```javascript
-POST /api/checkout
+// Shipping & Payment methods
+GET /api/checkout/shipping-methods
+GET /api/checkout/payment-methods
+
+// Calculate Totals
+POST /api/checkout/calculate
+{ "shipping_method": "standard" }
+
+// Place Order & Initialize Paystack (authenticated)
+POST /api/checkout/place-order
 {
-  "shipping_address": {
-    "street": "123 Main St",
-    "city": "City",
-    "state": "State", 
-    "postal_code": "12345",
-    "country": "Country"
-  },
-  "payment_method": "stripe", // optional
-  "payment_details": {} // payment-specific data
+  "shipping_name": "Jane Doe",
+  "shipping_address": "123 Main St",
+  "shipping_city": "Lagos",
+  "shipping_state": "Lagos",
+  "shipping_postal_code": "100001",
+  "shipping_country": "Nigeria",
+  "shipping_phone": "+2348000000000",
+  "shipping_method": "standard",
+  "notes": "Leave at gate"
 }
+
+// Verify Payment
+GET /api/payments/verify?reference=KAF-ORD...
+
+// Buyer Orders (paginated)
+GET /api/orders?per_page=15&status=pending
+GET /api/orders/{orderNumber}
+POST /api/orders/{orderNumber}/cancel
+POST /api/orders/{orderNumber}/refund
+{ "reason": "Wrong item ordered" }
 ```
 
-### Get User Orders
+## 🔔 Notifications (Authenticated)
+
 ```javascript
-GET /api/orders
+GET    /api/notifications
+GET    /api/notifications/unread-count
+POST   /api/notifications/{id}/read
+POST   /api/notifications/mark-all-read
+DELETE /api/notifications/{id}
+GET    /api/notifications/preferences
+PUT    /api/notifications/preferences
 ```
 
-### Get Single Order
+## 💼 Seller Orders, Earnings & Payouts
+
 ```javascript
-GET /api/orders/{id}
+GET  /api/seller/orders?status=processing&per_page=15
+GET  /api/seller/orders/{id}
+PUT  /api/seller/orders/{id}/status
+GET  /api/seller/earnings
+GET  /api/seller/earnings/summary
+GET  /api/seller/payouts
+POST /api/seller/payouts
+{ "amount": 5000 }
 ```
 
 ## 📝 Response Format
@@ -212,9 +255,7 @@ GET /api/orders/{id}
   "status": "success",
   "status_code": 200,
   "message": "Operation successful",
-  "data": {
-    // Response data here
-  }
+  "data": { }
 }
 ```
 
@@ -222,77 +263,23 @@ GET /api/orders/{id}
 ```javascript
 {
   "success": false,
-  "status": "fail", 
-  "status_code": 400,
+  "status": "fail",
+  "status_code": 422,
   "message": "Error message",
-  "errors": {
-    // Validation errors (if applicable)
-  }
+  "data": { } // Optional structured payload (e.g. validation errors or available_stock)
 }
 ```
-
-## 🚨 Common HTTP Status Codes
-
-- `200` - Success
-- `201` - Created
-- `400` - Bad Request (validation errors)
-- `401` - Unauthorized (not logged in)
-- `403` - Forbidden (insufficient permissions)
-- `404` - Not Found
-- `422` - Unprocessable Entity (validation failed)
-- `500` - Internal Server Error
 
 ## 🔄 Rate Limits
 
-- **Login/Register**: 6 requests per minute
+- **Login/Register/Password Reset/2FA Challenge**: 6 requests per minute
 - **Email updates**: 3 requests per hour
-- **General API**: Standard rate limits
-
-## 💡 Tips
-
-### 1. Always Include Credentials
-```javascript
-fetch('/api/endpoint', {
-  credentials: 'include', // Essential for cookie auth
-  // ... other options
-})
-```
-
-### 2. Handle Authentication Errors
-```javascript
-if (response.status === 401) {
-  // Redirect to login page
-  window.location.href = '/login'
-}
-```
-
-### 3. Guest Cart Handling
-- Cart works without authentication
-- Automatically merges with user cart on login
-- Use session-based cart for guests
-
-### 4. Image URLs
-- Product images: `/storage/products/{id}/{filename}`
-- Category images: `/storage/categories/{filename}`
-- Profile pictures: `/storage/profile-pictures/{filename}`
-
-### 5. Pagination
-```javascript
-// Response includes pagination info
-{
-  "data": [...],
-  "pagination": {
-    "current_page": 1,
-    "last_page": 5,
-    "per_page": 15,
-    "total": 73
-  }
-}
-```
+- **Checkout calculate**: 30 requests per minute
+- **Place order / Order cancel**: 10 requests per minute
 
 ## 🔗 Related Documentation
 
-- **[Complete Frontend Guide](FRONTEND-GUIDE.md)** - Detailed implementation examples
-- **[Environment Setup](environment-setup.md)** - Development configuration
-- **[Detailed API Docs](frontend-api-guide.md)** - Full endpoint documentation
-- **[Category & Room Decoupling](CATEGORY-ROOM-DECOUPLING.md)** - Migration guide: what changed from the old location-gated browse system
+- **[Frontend Update Guide](FRONTEND-UPDATE-GUIDE.md)** - Latest shipped changes & step-by-step frontend actions
+- **[Backend Contract Status](BACKEND-CONTRACT-STATUS.md)** - Full implementation status tracker
+- **[Order & Paystack Guide](FRONTEND-ORDER-PAYMENT-GUIDE.md)** - Checkout & Paystack integration
+- **[Category & Room Decoupling](CATEGORY-ROOM-DECOUPLING.md)** - Room-first and category-first browsing

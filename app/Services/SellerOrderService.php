@@ -18,7 +18,7 @@ class SellerOrderService
      *
      * @return Collection<int, Order>
      */
-    public function getSellerOrders(): Collection
+    public function getSellerOrders(?string $status = null): Collection
     {
         $sellerId = Auth::id();
 
@@ -35,10 +35,11 @@ class SellerOrderService
             ->get();
 
         // Extract unique order IDs
-        $orderIds = $orderItems->pluck('order.id')->unique()->toArray();
+        $orderIds = $orderItems->pluck('order.id')->filter()->unique()->toArray();
 
         // Get the orders with only this seller's items.
         return Order::whereIn('id', $orderIds)
+            ->when($status, fn ($q) => $q->where('status', $status))
             ->with(['orderItems' => function($query) use ($sellerProductIds) {
                 // Only include items for this seller's products
                 $query->whereIn('product_id', $sellerProductIds);
@@ -143,11 +144,16 @@ class SellerOrderService
                     ->update(['shipped_at' => now()]);
             }
 
-            // If status is 'delivered', update the delivered_at timestamp
+            // If status is 'delivered', update the delivered_at timestamp and record seller earnings
             if ($status === 'delivered') {
                 $order->orderItems()
                     ->whereIn('product_id', $sellerProductIds)
                     ->update(['delivered_at' => now()]);
+
+                $payoutService = app(PayoutService::class);
+                foreach ($sellerItems as $item) {
+                    $payoutService->recordOrderItemEarning($item);
+                }
             }
 
             // If status is 'cancelled', update the cancelled_at timestamp

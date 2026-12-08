@@ -149,6 +149,10 @@ class CheckoutController extends ImprovedController
                 return $this->respondWithError($e->getMessage(), 409);
             }
 
+            if (str_contains($e->getMessage(), 'cannot order your own products')) {
+                return $this->respondWithError($e->getMessage(), 422);
+            }
+
             if (str_contains($e->getMessage(), 'Paystack')) {
                 return $this->respondWithError($e->getMessage(), 502);
             }

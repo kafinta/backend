@@ -33,8 +33,12 @@ class OrderController extends ImprovedController
     {
         try {
             $perPage = max(1, min((int) $request->input('per_page', 15), 100));
+            $status = $request->input('status');
+            if ($status !== null && !in_array($status, ['pending', 'processing', 'shipped', 'delivered', 'cancelled'], true)) {
+                return $this->respondWithError('Invalid order status filter.', 422);
+            }
 
-            $orders = $this->orderService->getUserOrders($perPage);
+            $orders = $this->orderService->getUserOrders($perPage, $status);
             $orders->load(['orderItems.product', 'orderItems.variant', 'payment']);
 
             return $this->respondWithSuccess('Orders retrieved successfully', 200, [

@@ -35,6 +35,7 @@ class Seller extends Model
         'bank_name',
         'bank_account_number',
         'bank_account_name',
+        'bank_code',
         'bank_routing_number',
         'payment_method',
         'paypal_email',
@@ -62,5 +63,15 @@ class Seller extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function earnings()
+    {
+        return $this->hasMany(SellerEarning::class);
+    }
+
+    public function payouts()
+    {
+        return $this->hasMany(Payout::class);
     }
 }

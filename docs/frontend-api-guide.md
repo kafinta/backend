@@ -31,11 +31,10 @@ const fetchOptions = {
 ```javascript
 POST /api/user/signup
 {
-  "name": "John Doe",
   "username": "johndoe",
   "email": "john@example.com",
-  "password": "password123",
-  "password_confirmation": "password123"
+  "password": "Password1!",
+  "phone_number": "+2348000000000"
 }
 ```
 
@@ -43,9 +42,11 @@ POST /api/user/signup
 ```javascript
 POST /api/user/login
 {
-  "login": "john@example.com", // email or username
-  "password": "password123"
+  "email": "john@example.com",
+  "password": "Password1!",
+  "remember_me": true
 }
+// If requires_2fa === true, call POST /api/2fa/challenge with { challenge_token, code }
 ```
 
 #### Logout
@@ -76,25 +77,25 @@ POST /api/user/resend-verification-email
 #### Password Reset
 ```javascript
 // Request reset
-POST /api/password/forgot
+POST /api/forgot-password
 {
   "email": "john@example.com"
 }
 
 // Reset with token
-POST /api/password/reset/token
+POST /api/reset-password/token
 {
   "token": "reset_token_from_email",
-  "password": "newpassword123",
-  "password_confirmation": "newpassword123"
+  "password": "NewPassword1!",
+  "password_confirmation": "NewPassword1!"
 }
 
 // Reset with code
-POST /api/password/reset/code
+POST /api/reset-password/code
 {
   "code": "123456",
-  "password": "newpassword123",
-  "password_confirmation": "newpassword123"
+  "password": "NewPassword1!",
+  "password_confirmation": "NewPassword1!"
 }
 ```
 
@@ -110,8 +111,8 @@ GET /api/user/profile
 ```javascript
 PUT /api/user/profile
 {
-  "name": "John Doe Updated",
-  "bio": "Updated bio"
+  "username": "johndoe_updated",
+  "phone_number": "+2348000000000"
 }
 // Requires authentication
 ```
@@ -128,7 +129,7 @@ POST /api/user/profile/upload-picture
 #### Get Products (with filtering)
 ```javascript
 GET /api/products?subcategory_id=1&per_page=20&page=1
-// Optional filters: search, location_id, min_price, max_price, sort_by, sort_order
+// Optional filters: category_id, search, location_id[], min_price, max_price, sort_by, sort_direction, stock_status, attributes
 ```
 
 #### Get Single Product
@@ -157,8 +158,7 @@ GET /api/locations
 
 #### Get Subcategories
 ```javascript
-GET /api/subcategories
-// Optional: ?category_id=1&location_id=2
+GET /api/subcategories?category_id=1
 ```
 
 ### 5. Cart Management
@@ -171,10 +171,9 @@ GET /api/cart
 
 #### Add to Cart
 ```javascript
-POST /api/cart/add
+POST /api/cart/items
 {
-  "product_id": 1,
-  "variant_id": 2, // optional
+  "product_id": 1, // or "variant_id": 2
   "quantity": 1
 }
 ```
@@ -194,39 +193,36 @@ DELETE /api/cart/items/{item_id}
 
 #### Clear Cart
 ```javascript
-DELETE /api/cart/clear
+DELETE /api/cart
 ```
 
 ### 6. Checkout & Orders
 
-#### Checkout
+#### Place Order (Paystack)
 ```javascript
-POST /api/checkout
+POST /api/checkout/place-order
 {
-  "shipping_address": {
-    "street": "123 Main St",
-    "city": "City",
-    "state": "State",
-    "postal_code": "12345",
-    "country": "Country"
-  },
-  "payment_method": "stripe", // or other methods
-  "payment_details": {
-    // Payment-specific details
-  }
+  "shipping_name": "Jane Doe",
+  "shipping_address": "123 Main St",
+  "shipping_city": "Lagos",
+  "shipping_state": "Lagos",
+  "shipping_postal_code": "100001",
+  "shipping_country": "Nigeria",
+  "shipping_phone": "+2348000000000",
+  "shipping_method": "standard"
 }
 // Requires authentication
 ```
 
 #### Get Orders
 ```javascript
-GET /api/orders
+GET /api/orders?per_page=15
 // Requires authentication
 ```
 
 #### Get Single Order
 ```javascript
-GET /api/orders/{id}
+GET /api/orders/{orderNumber}
 // Requires authentication
 ```
 
@@ -328,10 +324,7 @@ async function apiCall(endpoint, options = {}) {
 
 ## CORS Configuration
 
-The API is configured to accept requests from:
-- `http://localhost:3000` (Nuxt.js dev server)
-- `https://kafinta.com` (production frontend)
-- `https://admin.kafinta.com` (admin frontend)
+Browser requests use `credentials: 'include'` (`supports_credentials: true`). In production, proxy `/api/*` and `/sanctum/*` through Vercel (`vercel.json`) or configure allowed frontend domains consistently with `FRONTEND_URL` and `ADMIN_URL`.
 
 ## Next Steps
 

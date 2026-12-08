@@ -288,12 +288,17 @@ class SellerController extends ImprovedController
                 'bank_name' => 'required_if:payment_method,bank_transfer|string|max:255',
                 'bank_account_number' => 'required_if:payment_method,bank_transfer|string|max:255',
                 'bank_account_name' => 'required_if:payment_method,bank_transfer|string|max:255',
-                'bank_routing_number' => 'required_if:payment_method,bank_transfer|string|max:255',
+                'bank_code' => 'nullable|string|max:50',
+                'bank_routing_number' => 'nullable|string|max:255',
                 'paypal_email' => 'required_if:payment_method,paypal|email|max:255',
             ]);
 
             if ($validator->fails()) {
                 return $this->respondWithError($validator->errors()->first(), 422);
+            }
+
+            if ($request->payment_method === 'bank_transfer' && !$request->filled('bank_code') && !$request->filled('bank_routing_number')) {
+                return $this->respondWithError('Bank code or routing number is required for bank transfers.', 422);
             }
 
             // Get or create seller record
@@ -306,7 +311,8 @@ class SellerController extends ImprovedController
                 $seller->bank_name = $request->bank_name;
                 $seller->bank_account_number = $request->bank_account_number;
                 $seller->bank_account_name = $request->bank_account_name;
-                $seller->bank_routing_number = $request->bank_routing_number;
+                $seller->bank_code = $request->input('bank_code', $request->input('bank_routing_number'));
+                $seller->bank_routing_number = $request->input('bank_routing_number', $request->input('bank_code'));
             } else if ($request->payment_method === 'paypal') {
                 $seller->paypal_email = $request->paypal_email;
             }

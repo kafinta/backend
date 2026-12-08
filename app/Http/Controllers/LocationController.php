@@ -127,47 +127,26 @@ class LocationController extends ImprovedController
             return $this->respondWithError('Location not found', 404);
         }
 
-        $categories = \App\Models\Category::whereHas('subcategories.products', function ($q) use ($id) {
-                $q->where('status', 'active')
-                  ->whereHas('locations', function ($q) use ($id) {
-                      $q->where('locations.id', $id);
-                  });
-            })
-            ->withCount(['subcategories as product_count' => function ($q) use ($id) {
-                // count the active products in this location across all subcategories of this category
-                $q->whereHas('products', function ($q) use ($id) {
-                    $q->where('status', 'active')
-                      ->whereHas('locations', function ($q) use ($id) {
-                          $q->where('locations.id', $id);
-                      });
-                });
-            }])
-            ->orderBy('name')
-            ->get(['id', 'name', 'slug', 'image_path']);
+        $countsByCategory = \App\Models\Product::query()
+            ->join('subcategories', 'products.subcategory_id', '=', 'subcategories.id')
+            ->join('product_locations', 'products.id', '=', 'product_locations.product_id')
+            ->where('products.status', 'active')
+            ->where('product_locations.location_id', $id)
+            ->selectRaw('subcategories.category_id, COUNT(DISTINCT products.id) as product_count')
+            ->groupBy('subcategories.category_id')
+            ->pluck('product_count', 'subcategories.category_id');
 
-        // The withCount above counts subcategories, not products directly — recalculate correctly
         $categories = \App\Models\Category::select('id', 'name', 'slug', 'image_path')
-            ->whereHas('subcategories.products', function ($q) use ($id) {
-                $q->where('status', 'active')
-                  ->whereHas('locations', fn($q) => $q->where('locations.id', $id));
-            })
+            ->whereIn('id', $countsByCategory->keys())
             ->orderBy('name')
             ->get()
-            ->map(function ($category) use ($id) {
-                $count = \App\Models\Product::where('status', 'active')
-                    ->whereHas('locations', fn($q) => $q->where('locations.id', $id))
-                    ->whereHas('subcategory', fn($q) => $q->where('category_id', $category->id))
-                    ->count();
-
-                return [
-                    'id'          => $category->id,
-                    'name'        => $category->name,
-                    'slug'        => $category->slug,
-                    'image_path'  => $category->image_path,
-                    'product_count' => $count,
-                ];
-            })
-            ->filter(fn($c) => $c['product_count'] > 0)
+            ->map(fn ($category) => [
+                'id'            => $category->id,
+                'name'          => $category->name,
+                'slug'          => $category->slug,
+                'image_path'    => $category->image_path,
+                'product_count' => (int) ($countsByCategory[$category->id] ?? 0),
+            ])
             ->values();
 
         return $this->respondWithSuccess(

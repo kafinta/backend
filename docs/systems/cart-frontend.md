@@ -98,25 +98,27 @@ export const useCartStore = defineStore('cart', {
 
     async addItem(product_id, quantity = 1) {
       try {
-        const response = await $fetch('/api/cart/items', {
+        await $fetch('/api/cart/items', {
           method: 'POST',
           body: { product_id, quantity }
         })
-        this.cart = response.data
+        await this.fetchCart()
       } catch (e) {
-        this.error = e.message
+        this.error = e.data?.message || e.message
+        throw e
       }
     },
 
     async updateItem(itemId, quantity) {
       try {
-        const response = await $fetch(`/api/cart/items/${itemId}`, {
+        await $fetch(`/api/cart/items/${itemId}`, {
           method: 'PUT',
           body: { quantity }
         })
-        this.cart = response.data
+        await this.fetchCart()
       } catch (e) {
-        this.error = e.message
+        this.error = e.data?.message || e.message
+        throw e
       }
     },
 

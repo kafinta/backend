@@ -470,7 +470,7 @@ class ProductController extends ImprovedController
     public function addAttributes(Request $request, Product $product)
     {
         try {
-            if ($product->user_id !== auth()->id()) {
+            if ($product->user_id !== auth()->id() && !auth()->user()->hasRole('admin')) {
                 return $this->respondWithError('Unauthorized', 403);
             }
 
@@ -562,7 +562,7 @@ class ProductController extends ImprovedController
     public function uploadImages(Request $request, Product $product)
     {
         try {
-            if ($product->user_id !== auth()->id()) {
+            if ($product->user_id !== auth()->id() && !auth()->user()->hasRole('admin')) {
                 return $this->respondWithError('Unauthorized', 403);
             }
 
@@ -598,7 +598,7 @@ class ProductController extends ImprovedController
     public function reviewAndPublish(Request $request, Product $product)
     {
         try {
-            if ($product->user_id !== auth()->id()) {
+            if ($product->user_id !== auth()->id() && !auth()->user()->hasRole('admin')) {
                 return $this->respondWithError('Unauthorized', 403);
             }
 

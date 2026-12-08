@@ -9,20 +9,20 @@ PAYSTACK_PUBLIC_KEY=pk_test_your_public_key
 PAYSTACK_SECRET_KEY=sk_test_your_secret_key
 PAYSTACK_CURRENCY=NGN
 PAYSTACK_CALLBACK_URL="${APP_URL}/api/payments/paystack/callback"
+# Optional override; defaults to FRONTEND_URL
+# PAYSTACK_FRONTEND_URL=http://localhost:3000
 ```
 
 The secret key is used only by Laravel. The public key may be exposed to the frontend when the frontend integrates Paystack Checkout. Never commit either key.
 
 ## Database
 
-Run the payment migrations:
+Run the migrations (`orders` includes `currency`, and `payments` + `refunds` tables are created):
 
 ```bash
 php artisan migrate
 php artisan optimize:clear
 ```
-
-This creates the `payments` table and adds `currency` to `orders`.
 
 ## API flow
 

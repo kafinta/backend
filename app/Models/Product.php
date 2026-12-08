@@ -344,10 +344,10 @@ class Product extends Model
     {
         if (!$this->hasActiveDiscount()) return (float) $this->price;
         if ($this->discount_type === 'percent') {
-            return max(0, (float) ($this->price - ($this->discount_value / 100) * $this->price));
+            return (float) max(0, $this->price - ($this->discount_value / 100) * $this->price);
         }
         if ($this->discount_type === 'fixed') {
-            return max(0, (float) ($this->price - $this->discount_value));
+            return (float) max(0, $this->price - $this->discount_value);
         }
         return (float) $this->price;
     }

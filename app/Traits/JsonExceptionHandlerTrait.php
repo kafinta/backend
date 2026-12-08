@@ -107,14 +107,20 @@ trait JsonExceptionHandlerTrait
      *
      * @return \Illuminate\Http\JsonResponse
      */
-    protected function respondWithError($message, $statusCode, $headers = [])
+    protected function respondWithError($message, $statusCode, $data = [], $headers = [])
     {
-        return response()->json([
+        $payload = [
             'success' => false,
             'status' => 'fail',
             'status_code' => $statusCode,
-            'message' => $message
-        ], $statusCode, $headers);
+            'message' => $message,
+        ];
+
+        if (!empty($data)) {
+            $payload['data'] = $data;
+        }
+
+        return response()->json($payload, $statusCode, $headers);
     }
 
     protected function respondWithValidationError($error, $statusCode)

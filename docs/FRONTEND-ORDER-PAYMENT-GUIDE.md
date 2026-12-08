@@ -60,7 +60,7 @@ POST /api/checkout/calculate
 
 The request body is optional; the endpoint calculates the current cart totals. The server is authoritative for prices, discounts, stock, and the final total. Do not calculate the payment amount from frontend state.
 
-For testing, shipping is configurable and currently uses these rates:
+For shipping, rates come from the `shipping_rates` table (`GET /api/checkout/shipping-methods`), supporting `free_above` thresholds, with `config/checkout.php` fallback:
 
 - `standard`: NGN 1,500, default
 - `express`: NGN 3,500
@@ -178,9 +178,10 @@ Treat `order.paid_at` or `order.is_paid` as the paid-order signal. Do not mark a
 
 ```http
 POST /api/orders/{order_number}/cancel
+POST /api/orders/{order_number}/refund
 ```
 
-Only pending orders can be cancelled. Cancellation restores reserved stock.
+Only pending unpaid orders can be cancelled directly (restoring reserved stock). For paid orders within the refund window (`CHECKOUT_REFUND_WINDOW_HOURS`, default 24h), buyers can submit `POST /api/orders/{order_number}/refund` with `{ "reason": "..." }`, and admins approve/reject via `/api/admin/refunds/{id}/approve|reject`.
 
 Customer order statuses are normally:
 
@@ -193,10 +194,11 @@ processing -> cancelled
 Seller fulfillment:
 
 ```http
-GET /api/sellers/seller/orders
-GET /api/sellers/seller/orders/{id}
-PUT /api/sellers/seller/orders/{id}/status
+GET /api/seller/orders
+GET /api/seller/orders/{id}
+PUT /api/seller/orders/{id}/status
 ```
+*(Legacy `/api/sellers/seller/orders*` routes also remain active.)*
 
 Request:
 
@@ -207,7 +209,7 @@ Request:
 Seller processing is rejected until the order is paid. Terminal statuses cannot be moved backwards.
 Seller order responses contain only the seller's own order items and fulfillment-relevant customer/shipping details. Payment gateway credentials and authorization URLs are not exposed.
 Seller order endpoints are restricted to users with the `seller` role; administrators do not use these endpoints.
-Paid orders cannot be cancelled until refund support is implemented.
+Marking items as `delivered` automatically records seller earnings for payout.
 
 ## Local test checklist
 
@@ -230,12 +232,12 @@ The frontend now expects these authenticated endpoints and response fields:
 
 - `POST /api/checkout/calculate` reads the current cart and returns a server-side calculation; its request body is optional.
 - `POST /api/checkout/place-order` returns `data.id`, `data.payment.reference`, and `data.payment.authorization_url`.
-- `GET /api/orders` returns an array, or `{ "orders": [] }`.
+- `GET /api/orders` returns `{ "orders": [], "pagination": { current_page, last_page, per_page, total, has_more_pages } }` (accepts `?per_page=` and `?status=`).
 - `GET /api/orders/{order_number}` returns the order with `items`, `total`, payment state, and status. The order number is `ORD` followed by 14 uppercase letters/numbers.
 - `GET /api/payments/verify?reference=...` is scoped to the authenticated user and returns payment/order state.
-- `POST /api/orders/{order_number}/cancel` enforces cancellation rules and restores reserved stock.
-- `GET /api/sellers/seller/orders` returns seller-visible orders.
-- `PUT /api/sellers/seller/orders/{id}/status` validates paid-order and status-transition rules.
+- `POST /api/orders/{order_number}/cancel` enforces cancellation rules and restores reserved stock; `POST /api/orders/{order_number}/refund` submits a paid-order refund request.
+- `GET /api/seller/orders` (or `/api/sellers/seller/orders`) returns seller-visible orders (supports optional `?status=` and `?per_page=`).
+- `PUT /api/seller/orders/{id}/status` validates paid-order and status-transition rules and records seller earnings when `delivered`.
 
 The frontend must call the authenticated verify endpoint from its payment result page after the callback redirect. CORS/session credentials, CSRF handling, authorization policies, stock reservation/release, webhook processing, and idempotency for repeated place-order requests are backend responsibilities.
 

@@ -126,6 +126,25 @@ class PaystackPaymentService
         return $this->verify($reference);
     }
 
+    public function refund(string $reference, int $amountMinor, ?string $reason = null): array
+    {
+        $this->ensureConfigured();
+
+        $payload = array_filter([
+            'transaction' => $reference,
+            'amount' => $amountMinor,
+            'customer_note' => $reason,
+        ], fn ($value) => $value !== null && $value !== '');
+
+        $response = $this->client()->post('/refund', $payload);
+
+        if (!$response->successful() || !$response->json('status')) {
+            throw new RuntimeException('Paystack refund failed: ' . $this->gatewayMessage($response));
+        }
+
+        return $response->json('data', []);
+    }
+
     protected function client(): PendingRequest
     {
         return Http::baseUrl(rtrim(config('services.paystack.base_url'), '/'))

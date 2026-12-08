@@ -28,13 +28,37 @@ class SellerOrderController extends ImprovedController
      *
      * @return \Illuminate\Http\JsonResponse
      */
-    public function index()
+    public function index(Request $request)
     {
         try {
-            $orders = $this->sellerOrderService->getSellerOrders();
+            $status = $request->input('status');
+            if ($status !== null && !in_array($status, ['pending', 'processing', 'shipped', 'delivered', 'cancelled'], true)) {
+                return $this->respondWithError('Invalid order status filter.', 422);
+            }
+
+            $orders = $this->sellerOrderService->getSellerOrders($status);
 
             // Load additional relationships for resource
             $orders->load(['orderItems.product', 'orderItems.variant', 'user', 'payment']);
+
+            if ($request->has('per_page')) {
+                $perPage = max(1, min((int) $request->input('per_page', 15), 100));
+                $page = max(1, (int) $request->input('page', 1));
+                $total = $orders->count();
+                $items = $orders->forPage($page, $perPage)->values();
+                $lastPage = max(1, (int) ceil($total / $perPage));
+
+                return $this->respondWithSuccess('Seller orders retrieved successfully', 200, [
+                    'orders' => SellerOrderResource::collection($items),
+                    'pagination' => [
+                        'current_page' => $page,
+                        'last_page' => $lastPage,
+                        'per_page' => $perPage,
+                        'total' => $total,
+                        'has_more_pages' => $page < $lastPage,
+                    ],
+                ]);
+            }
 
             return $this->respondWithSuccess('Seller orders retrieved successfully', 200, SellerOrderResource::collection($orders));
         } catch (\Exception $e) {

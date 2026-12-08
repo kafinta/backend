@@ -90,18 +90,25 @@ export const auth = {
 // Register new user
 POST /api/user/signup
 {
-  "name": "John Doe",
-  "username": "johndoe", 
+  "username": "johndoe",
   "email": "john@example.com",
-  "password": "password123",
-  "password_confirmation": "password123"
+  "password": "Password1!",
+  "phone_number": "+2348000000000"
 }
 
 // Login user
 POST /api/user/login
 {
-  "login": "john@example.com", // email or username
-  "password": "password123"
+  "email": "john@example.com",
+  "password": "Password1!",
+  "remember_me": true
+}
+
+// If requires_2fa === true, verify challenge code
+POST /api/2fa/challenge
+{
+  "challenge_token": "challenge_token",
+  "code": "123456"
 }
 
 // Verify email with token (from email link)
@@ -113,15 +120,15 @@ POST /api/verify-email/code
 { "code": "123456" }
 
 // Request password reset
-POST /api/password/forgot
+POST /api/forgot-password
 { "email": "john@example.com" }
 
 // Reset password with token
-POST /api/password/reset/token
+POST /api/reset-password/token
 {
   "token": "reset_token",
-  "password": "newpassword",
-  "password_confirmation": "newpassword"
+  "password": "NewPassword1!",
+  "password_confirmation": "NewPassword1!"
 }
 ```
 
@@ -133,8 +140,8 @@ GET /api/user/profile
 // Update profile
 PUT /api/user/profile
 {
-  "name": "Updated Name",
-  "bio": "Updated bio"
+  "username": "johndoe_updated",
+  "phone_number": "+2348000000000"
 }
 
 // Upload profile picture
@@ -197,23 +204,28 @@ POST /api/cart/transfer
 
 ### Orders
 ```javascript
-// Checkout
-POST /api/checkout
+// Calculate checkout totals
+POST /api/checkout/calculate
+{ "shipping_method": "standard" }
+
+// Place order & initialize Paystack
+POST /api/checkout/place-order
 {
-  "shipping_address": {
-    "street": "123 Main St",
-    "city": "City", 
-    "state": "State",
-    "postal_code": "12345",
-    "country": "Country"
-  }
+  "shipping_name": "Jane Doe",
+  "shipping_address": "123 Main St",
+  "shipping_city": "Lagos",
+  "shipping_state": "Lagos",
+  "shipping_postal_code": "100001",
+  "shipping_country": "Nigeria",
+  "shipping_phone": "+2348000000000",
+  "shipping_method": "standard"
 }
 
-// Get user orders
-GET /api/orders
+// Get user orders (paginated)
+GET /api/orders?per_page=15
 
-// Get single order
-GET /api/orders/{id}
+// Get single order (ORD + 14 alphanumeric chars)
+GET /api/orders/{orderNumber}
 ```
 
 ## 📱 Frontend Implementation Examples
@@ -251,7 +263,7 @@ export const useAuthStore = defineStore('auth', {
     async checkAuth() {
       try {
         const response = await apiClient.request('/user/profile')
-        this.user = response.data
+        this.user = response.data.user
         this.isAuthenticated = true
       } catch {
         this.isAuthenticated = false
@@ -267,9 +279,9 @@ export const useAuthStore = defineStore('auth', {
 <template>
   <div class="product-grid">
     <div v-for="product in products" :key="product.id" class="product-card">
-      <img :src="product.image_url" :alt="product.name" />
+      <img :src="product.image" :alt="product.name" />
       <h3>{{ product.name }}</h3>
-      <p class="price">${{ product.price }}</p>
+      <p class="price">₦{{ product.price }}</p>
       <button @click="addToCart(product)">Add to Cart</button>
     </div>
   </div>
@@ -389,9 +401,9 @@ export const useApi = () => {
 
 ## 📞 Support
 
-- **API Documentation**: See individual endpoint details in `/docs/systems/`
+- **API Documentation**: See [API-QUICK-REFERENCE.md](API-QUICK-REFERENCE.md), [FRONTEND-UPDATE-GUIDE.md](FRONTEND-UPDATE-GUIDE.md), and `/docs/systems/`
 - **Backend Setup**: See `/docs/environment-setup.md`
-- **Email System**: Automatic email verification and notifications work out of the box
+- **Email System**: Automatic email verification and notifications work out of the box via Brevo
 - **Image Uploads**: Product and profile images handled by backend
 
-The backend is production-ready and all APIs are tested. Focus on building a great user experience!
+See [BACKEND-CONTRACT-STATUS.md](BACKEND-CONTRACT-STATUS.md) for current contract status and PHPUnit coverage notes.

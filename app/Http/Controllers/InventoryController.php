@@ -69,8 +69,8 @@ class InventoryController extends ImprovedController
     public function adjustProductStock(Request $request, Product $product)
     {
         try {
-            // Check if user owns this product
-            if ($product->user_id !== auth()->id()) {
+            // Check if user owns this product or is admin
+            if ($product->user_id !== auth()->id() && !auth()->user()->hasRole('admin')) {
                 return $this->respondWithError('Unauthorized', 403);
             }
 
@@ -117,8 +117,8 @@ class InventoryController extends ImprovedController
     public function adjustVariantStock(Request $request, Variant $variant)
     {
         try {
-            // Check if user owns this variant's product
-            if ($variant->product->user_id !== auth()->id()) {
+            // Check if user owns this variant's product or is admin
+            if ($variant->product->user_id !== auth()->id() && !auth()->user()->hasRole('admin')) {
                 return $this->respondWithError('Unauthorized', 403);
             }
 
@@ -178,11 +178,12 @@ class InventoryController extends ImprovedController
 
             $adjustments = $request->input('adjustments');
 
+            $isAdmin = auth()->user()->hasRole('admin');
             // Verify ownership and resulting non-negative stock before processing
             foreach ($adjustments as $adjustment) {
                 if ($adjustment['type'] === 'product') {
                     $product = Product::find($adjustment['id']);
-                    if (!$product || $product->user_id !== auth()->id()) {
+                    if (!$product || (!$isAdmin && $product->user_id !== auth()->id())) {
                         return $this->respondWithError('Unauthorized access to product ID: ' . $adjustment['id'], 403);
                     }
                     if ($product->manage_stock && ($product->stock_quantity + $adjustment['quantity']) < 0) {
@@ -190,7 +191,7 @@ class InventoryController extends ImprovedController
                     }
                 } else {
                     $variant = Variant::find($adjustment['id']);
-                    if (!$variant || $variant->product->user_id !== auth()->id()) {
+                    if (!$variant || (!$isAdmin && $variant->product->user_id !== auth()->id())) {
                         return $this->respondWithError('Unauthorized access to variant ID: ' . $adjustment['id'], 403);
                     }
                     if ($variant->manage_stock && ($variant->stock_quantity + $adjustment['quantity']) < 0) {
@@ -223,8 +224,8 @@ class InventoryController extends ImprovedController
     public function setProductStockManagement(Request $request, Product $product)
     {
         try {
-            // Check if user owns this product
-            if ($product->user_id !== auth()->id()) {
+            // Check if user owns this product or is admin
+            if ($product->user_id !== auth()->id() && !auth()->user()->hasRole('admin')) {
                 return $this->respondWithError('Unauthorized', 403);
             }
 

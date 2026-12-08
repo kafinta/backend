@@ -1,37 +1,32 @@
 # Cart System API Documentation
 
 ## Overview
-The Cart API allows both guests and authenticated users to manage their shopping cart. It supports session-based carts for guests (using a session cookie) and user-based carts for authenticated users. After login, a guest cart can be merged into the user's cart. All order placement and checkout flows are handled via the Checkout API.
+The Cart API allows both guests and authenticated users to manage their shopping cart. It supports session-based carts for guests (using an HTTP-only `cart_session_id` cookie or `X-Cart-Session` header) and user-based carts for authenticated users. After login, a guest cart can be merged into the user's cart. Checkout is handled via `/api/checkout/*`.
 
 ---
 
 ## Route Structure
 
-All cart endpoints follow a consistent REST pattern:
-
 | Method | Endpoint | Purpose | Auth |
-|--------|----------|---------|------|
-| GET | `/api/cart` | View cart | Optional |
-| POST | `/api/cart/items` | Add item | Optional |
-| PUT | `/api/cart/items/{id}` | Update item | Optional |
-| DELETE | `/api/cart/items/{id}` | Remove item | Optional |
-| DELETE | `/api/cart` | Clear cart | Optional |
-| POST | `/api/cart/transfer` | Transfer guest cart | Required |
+|---|---|---|---|
+| `GET` | `/api/cart` | View cart | Optional |
+| `POST` | `/api/cart/items` | Add product or variant | Optional |
+| `PUT` | `/api/cart/items/{id}` | Update item quantity | Optional |
+| `DELETE` | `/api/cart/items/{id}` | Remove item | Optional |
+| `DELETE` | `/api/cart` | Clear cart | Optional |
+| `POST` | `/api/cart/transfer` | Transfer guest cart | Required |
 
 ---
 
 ## Endpoints
 
 ### 1. View Cart
-**GET /api/cart**
+**`GET /api/cart`**
 
-Retrieve the current cart for the user or guest (based on session/cookie).
-
-**Authentication:** Not required for guests; returns user cart if authenticated.
-
-**Response (200):**
+**Response (`200`):**
 ```json
 {
+  "success": true,
   "status": "success",
   "status_code": 200,
   "message": "Cart retrieved successfully",
@@ -39,40 +34,45 @@ Retrieve the current cart for the user or guest (based on session/cookie).
     "id": 1,
     "user_id": null,
     "session_id": "abc123...",
-    "expires_at": "2025-11-29T10:30:00Z",
+    "expires_at": "2026-01-07T10:30:00Z",
     "is_expired": false,
     "items": [
       {
         "id": 1,
+        "cart_id": 1,
+        "product_id": 5,
+        "variant_id": null,
         "quantity": 2,
-        "product": { ... },
-        "price": 100.00,
-        "discounted_price": 80.00,
-        "subtotal": 160.00
+        "price": 8000,
+        "original_price": 10000,
+        "discounted_price": 8000,
+        "discount_amount": 2000,
+        "subtotal": 16000,
+        "is_available": true,
+        "stock_status": "in_stock",
+        "max_quantity": 10,
+        "product": { },
+        "variant": null
       }
     ],
     "totals": {
-      "subtotal": 160.00,
-      "tax": 16.00,
-      "shipping": 10.00,
-      "total": 186.00
+      "total_price": 16000,
+      "item_count": 1,
+      "total_quantity": 2
     },
-    "item_count": 2
+    "total_price": 16000,
+    "item_count": 1,
+    "total_quantity": 2
   }
 }
 ```
 
-**Notes:**
-- For guests, a `cart_session_id` cookie is set if not present (HTTP-only, 30-day expiry).
-
 ---
 
 ### 2. Add Item to Cart
-**POST /api/cart/items**
+**`POST /api/cart/items`**
 
-Add a product or variant to the cart. Updates quantity if item already exists.
-
-**Request Body:**
+**Request Body (`product_id` OR `variant_id`):**
 ```json
 {
   "product_id": 5,
@@ -80,32 +80,26 @@ Add a product or variant to the cart. Updates quantity if item already exists.
 }
 ```
 
-**Fields:**
-- `product_id` (integer, required unless `variant_id` provided)
-- `variant_id` (integer, required unless `product_id` provided)
-- `quantity` (integer, required, >= 1)
+**Response (`200`):** Returns a `CartItemResource` (`data` is the created/updated item with `is_available`, `stock_status`, and `max_quantity`).
 
-**Response (201):**
+**Validation & Availability Errors (`422`):**
 ```json
 {
-  "status": "success",
-  "status_code": 201,
-  "message": "Item added to cart successfully",
-  "data": { ... }
+  "success": false,
+  "status": "fail",
+  "status_code": 422,
+  "message": "Only 3 unit(s) of 'Modern Sofa' are available.",
+  "data": {
+    "available_stock": 3
+  }
 }
 ```
-
-**Errors:**
-- `422` - Validation error
-- `404` - Product/variant not found
-- `400` - Cannot add own product (seller restriction)
+*(Returns `available_stock: 0` when the product is `draft`, `paused`, `denied`, or out of stock.)*
 
 ---
 
 ### 3. Update Cart Item
-**PUT /api/cart/items/{id}**
-
-Update the quantity of a specific cart item.
+**`PUT /api/cart/items/{id}`**
 
 **Request Body:**
 ```json
@@ -114,99 +108,27 @@ Update the quantity of a specific cart item.
 }
 ```
 
-**Response (200):**
-```json
-{
-  "status": "success",
-  "status_code": 200,
-  "message": "Cart item updated successfully",
-  "data": { ... }
-}
-```
-
-**Errors:**
-- `404` - Cart item not found
-- `422` - Validation error
+Validates `product.status === 'active'` and available stock, returning `200` with updated `CartItemResource` or `422` with `data.available_stock` / `404` if not found.
 
 ---
 
 ### 4. Remove Cart Item
-**DELETE /api/cart/items/{id}**
+**`DELETE /api/cart/items/{id}`**
 
-Remove a specific item from the cart.
-
-**Response (200):**
-```json
-{
-  "status": "success",
-  "status_code": 200,
-  "message": "Item removed from cart successfully",
-  "data": { ... }
-}
-```
-
-**Errors:**
-- `404` - Cart item not found
+Returns `200` with updated `CartResource`.
 
 ---
 
 ### 5. Clear Cart
-**DELETE /api/cart**
+**`DELETE /api/cart`**
 
-Remove all items from the cart.
-
-**Response (200):**
-```json
-{
-  "status": "success",
-  "status_code": 200,
-  "message": "Cart cleared successfully",
-  "data": { ... }
-}
-```
+Returns `200` with emptied `CartResource`.
 
 ---
 
 ### 6. Transfer Guest Cart After Login
-**POST /api/cart/transfer**
-
-Merge the guest cart into the authenticated user's cart after login.
+**`POST /api/cart/transfer`** *(or `GET /api/cart/transfer-after-login`)*
 
 **Authentication:** Required
 
-**Request Body (Optional):**
-```json
-{
-  "session_id": "abc123..."
-}
-```
-
-**Response (200):**
-```json
-{
-  "status": "success",
-  "status_code": 200,
-  "message": "Guest cart transferred successfully",
-  "data": { ... }
-}
-```
-
-**Errors:**
-- `401` - Not authenticated
-- `404` - Guest cart not found
-
-**Notes:**
-- If `session_id` not provided, uses `cart_session_id` cookie.
-- Guest cart is cleared and session cookie removed after transfer.
-- Items are merged (quantities added if items already exist in user cart).
-
----
-
-## General Notes
-
-- **Session Management:** For guests, always use the `cart_session_id` cookie for cart persistence.
-- **Response Format:** All endpoints return JSON with consistent structure: `{ status, status_code, message, data }`.
-- **Error Handling:** Handle 401 (unauthenticated), 404 (not found), and 422 (validation) errors appropriately.
-- **Cart Expiry:** Guest carts expire after 30 days. A new cart is created automatically if expired.
-- **Checkout:** Do not place orders via cart endpoints. Use the Checkout API (`/checkout/place-order`).
-
+Merges guest cart items into the authenticated user's cart, skipping inactive products and capping merged quantities at available stock. Returns `200` with `CartResource` (or `200` `"No guest cart found"` when no guest cart exists).

@@ -180,11 +180,26 @@ Schema::table('users', function (Blueprint $table) {
 }
 ```
 
-### Verify 2FA Code
+### Verify 2FA Login Challenge
+
+**Endpoint:** `POST /api/2fa/challenge`
+
+**Authentication:** Public (throttled `6,1`) — uses the `challenge_token` returned by `POST /api/user/login` when `requires_2fa: true`.
+
+**Request:**
+```json
+{
+  "challenge_token": "64-char-token-from-login",
+  "code": "123456"
+}
+```
+*(Also accepts a single-use 10-character recovery code in `code`, which is consumed upon use.)*
+
+### Verify 2FA Code (Authenticated Session)
 
 **Endpoint:** `POST /api/2fa/verify`
 
-**Authentication:** Required (Partial - user must be logged in from step 1)
+**Authentication:** Required (`auth:sanctum,web`)
 
 **Request:**
 ```json
@@ -250,30 +265,11 @@ Schema::table('users', function (Blueprint $table) {
 
 ### Code Generation
 
-The system generates a 6-digit numeric code using PHP's `random_int()` function:
+The system generates a 6-digit numeric code and stores it in Laravel's cache (`2fa_code_{user_id}`, TTL 10 minutes, max 5 attempts).
 
-```php
-$code = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-```
+### Challenge Token Storage
 
-### Code Storage
-
-Codes are stored in Laravel's cache system with the following structure:
-
-- **Key:** `2fa_code_{user_id}`
-- **Value:** The 6-digit code
-- **TTL:** 10 minutes (600 seconds)
-
-### Verification Attempts
-
-Failed verification attempts are tracked using:
-
-- **Key:** `2fa_attempts_{user_id}`
-- **Value:** Number of failed attempts
-- **TTL:** 10 minutes (same as code)
-- **Max Attempts:** 5
-
-After 5 failed attempts, the code is invalidated and the user must request a new one.
+During `POST /api/user/login`, when `two_factor_enabled` is `true`, a 64-character `challenge_token` is stored in cache (`2fa_challenge_{token}`, TTL 10 minutes) holding `user_id` and `remember_me` until `POST /api/2fa/challenge` completes login.
 
 ### Recovery Codes
 
@@ -376,11 +372,12 @@ curl -X POST http://localhost:8000/api/user/login \
     "password": "password123"
   }'
 
-# Step 2: Verify 2FA Code
-curl -X POST http://localhost:8000/api/2fa/verify \
-  -H "Authorization: Bearer YOUR_TOKEN" \
+# Step 2: Complete 2FA Challenge
+curl -X POST http://localhost:8000/api/2fa/challenge \
   -H "Content-Type: application/json" \
+  -c cookies.txt \
   -d '{
+    "challenge_token": "CHALLENGE_TOKEN_FROM_LOGIN",
     "code": "123456"
   }'
 ```
@@ -459,100 +456,5 @@ For issues or questions, please contact the development team or create an issue 
 
 ---
 
-**Last Updated:** 2026-02-28
-**Version:** 1.0.0
-
-## Implementation Details
-
-### Code Generation
-
-The system generates a 6-digit numeric code using PHP's `random_int()` function:
-
-`php
-$code = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-`
-
-### Code Storage
-
-Codes are stored in Laravel's cache system with the following structure:
-
-- **Key:** `2fa_code_{user_id}`
-- **Value:** The 6-digit code
-- **TTL:** 10 minutes (600 seconds)
-
-### Verification Attempts
-
-Failed verification attempts are tracked using:
-
-- **Key:** `2fa_attempts_{user_id}`
-- **Value:** Number of failed attempts
-- **TTL:** 10 minutes (same as code)
-- **Max Attempts:** 5
-
-After 5 failed attempts, the code is invalidated and the user must request a new one.
-
-### Recovery Codes
-
-When 2FA is enabled, 8 recovery codes are generated. These codes are:
-- Stored as JSON in the `two_factor_recovery_codes` column
-- 10 characters long
-- Uppercase alphanumeric
-- Single-use (future enhancement)
-
-## Security Considerations
-
-### 1. Rate Limiting
-- Maximum 5 verification attempts per code
-- Codes expire after 10 minutes
-- Failed attempts are tracked per user
-
-### 2. Password Protection
-- Disabling 2FA requires password confirmation
-- Viewing recovery codes requires password confirmation
-- Prevents unauthorized changes to security settings
-
-### 3. Cache-based Storage
-- Codes are stored in cache, not database
-- Automatic expiration after TTL
-- No persistent storage of verification codes
-
-### 4. Email Security
-- Codes sent only to verified email addresses
-- Email templates clearly indicate security nature
-- Includes expiration time in email
-
-## User Flow
-
-### Enabling 2FA
-1. User navigates to security settings
-2. User clicks "Enable Two-Factor Authentication"
-3. System generates 8 recovery codes
-4. User saves recovery codes in a secure location
-5. 2FA is now enabled for the account
-
-### Login with 2FA
-1. User enters email and password
-2. System validates credentials
-3. If 2FA is enabled, system generates and sends 6-digit code
-4. User checks email and retrieves code
-5. User enters code in application
-6. System verifies code
-7. If valid, user is fully authenticated
-
-### Disabling 2FA
-1. User navigates to security settings
-2. User clicks "Disable Two-Factor Authentication"
-3. System prompts for password confirmation
-4. User enters password and 2FA is disabled
-
-## Future Enhancements
-
-1. **TOTP Support**: Add support for authenticator apps
-2. **Recovery Code Usage**: Track and invalidate used recovery codes
-3. **Trusted Devices**: Remember devices for 30 days
-4. **2FA Enforcement**: Admin option to require 2FA for all users
-
----
-
-**Last Updated:** 2026-02-28  
-**Version:** 1.0.0
+**Last Updated:** 2026-12-08
+**Version:** 1.1.0

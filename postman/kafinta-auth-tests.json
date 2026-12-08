@@ -25,24 +25,6 @@
                         },
                         "description": "Get CSRF token cookie for protected routes"
                     }
-                },
-                {
-                    "name": "Check Cookie Settings",
-                    "request": {
-                        "method": "GET",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            }
-                        ],
-                        "url": {
-                            "raw": "{{base_url}}/api/debug/cookie-settings",
-                            "host": ["{{base_url}}"],
-                            "path": ["api", "debug", "cookie-settings"]
-                        },
-                        "description": "Check cookie configuration (development only)"
-                    }
                 }
             ]
         },
@@ -80,24 +62,6 @@
         {
             "name": "Email Verification",
             "item": [
-                {
-                    "name": "Check Simulated Emails",
-                    "request": {
-                        "method": "GET",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            }
-                        ],
-                        "url": {
-                            "raw": "{{base_url}}/api/simulated-emails",
-                            "host": ["{{base_url}}"],
-                            "path": ["api", "simulated-emails"]
-                        },
-                        "description": "Get list of simulated emails (development only)"
-                    }
-                },
                 {
                     "name": "Verify Email with Token",
                     "request": {
@@ -286,7 +250,7 @@
                 {
                     "name": "Update Profile",
                     "request": {
-                        "method": "POST",
+                        "method": "PUT",
                         "header": [
                             {
                                 "key": "Content-Type",
@@ -330,9 +294,9 @@
                             ]
                         },
                         "url": {
-                            "raw": "{{base_url}}/api/user/profile/picture",
+                            "raw": "{{base_url}}/api/user/profile/upload-picture",
                             "host": ["{{base_url}}"],
-                            "path": ["api", "user", "profile", "picture"]
+                            "path": ["api", "user", "profile", "upload-picture"]
                         },
                         "description": "Upload profile picture. Requires session authentication."
                     }

@@ -183,7 +183,19 @@ Publishing now validates every `is_required: true` attribute defined on the prod
 
 **Frontend steps:**
 1. Update the buyer orders list/dashboard store to read `response.data.orders` and `response.data.pagination` instead of treating `response.data` as an array.
-2. Note that `GET /api/sellers/seller/orders` is still unpaginated and keeps the `/api/sellers/seller/orders` path for now.
+2. Seller orders also work at `/api/seller/orders` (with optional `?status=` and `?per_page=` pagination; `/api/sellers/seller/orders` remains active for backward compatibility). Buyer `GET /api/orders` also supports `?status=`.
+
+---
+
+## 10. 2FA Login Challenge, Refunds & Seller Payouts
+
+- **2FA Login Challenge:** When `POST /api/user/login` returns `requires_2fa: true`, read `data.challenge_token` and submit `POST /api/2fa/challenge` with `{ challenge_token, code }` (6-digit email code or single-use recovery code).
+- **Paid Order Refunds:** Buyers can request a refund within 24 hours of payment via `POST /api/orders/{orderNumber}/refund` (`{ reason }`); admins review via `GET /api/admin/refunds/pending` and `POST /api/admin/refunds/{id}/approve|reject`.
+- **Seller Earnings & Payouts:**
+  - `GET /api/seller/earnings/summary` → `{ available, pending, processing_payouts, paid_out, total_gross, total_fees, total_net }`
+  - `GET /api/seller/earnings` & `GET /api/seller/payouts` (paginated)
+  - `POST /api/seller/payouts` (`{ amount? }` — requires bank details via `/api/seller/update-payment-info`, which now accepts `bank_code` or `bank_routing_number`)
+  - Admin queue: `GET /api/admin/payouts/pending`, `POST /api/admin/payouts/{id}/process|complete|fail`
 
 ---
 
