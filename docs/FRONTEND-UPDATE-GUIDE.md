@@ -1,0 +1,224 @@
+# Frontend Integration Update Guide
+
+This document summarizes all recent backend changes shipped on `production`, updated API contracts, and step-by-step integration instructions for the Nuxt/Vercel frontend.
+
+For the full item-by-item tracking table (including open/upcoming backend work), see [BACKEND-CONTRACT-STATUS.md](BACKEND-CONTRACT-STATUS.md).
+
+---
+
+## 1. Proxy, Auth & Cookie Setup (Vercel + Render)
+
+- **Host-only session cookies:** `SESSION_DOMAIN` is unset by default on Render, and `config/sanctum.php` automatically adds the host/port from `FRONTEND_URL` to `sanctum.stateful`.
+- **Paystack return redirect:** Uses `FRONTEND_URL` by default (unless overridden by `PAYSTACK_FRONTEND_URL`). After payment, Paystack callback redirects to:
+  ```text
+  {FRONTEND_URL}/{username}/buying/payment?status=success|failed&reference=KAF-ORD...&order=ORD...
+  ```
+- **Frontend steps:**
+  1. Proxy `/api/*` and `/sanctum/*` through Vercel (`vercel.json` rewrites) so requests are same-origin for cookies.
+  2. Always send `credentials: 'include'` and `Accept: application/json`, `X-Requested-With: XMLHttpRequest`.
+  3. On the payment result route, always call `GET /api/payments/verify?reference=...` to confirm payment status rather than trusting query parameters alone.
+
+---
+
+## 2. Notifications (`/api/notifications/*`)
+
+Notification routes moved out of `/api/sellers/notifications/*` to `/api/notifications/*` so all authenticated buyers and sellers can access them.
+
+**Updated endpoints:**
+```http
+GET    /api/notifications
+GET    /api/notifications/unread-count
+POST   /api/notifications/{id}/read
+POST   /api/notifications/mark-all-read
+DELETE /api/notifications/{id}
+GET    /api/notifications/preferences
+PUT    /api/notifications/preferences
+```
+
+**Frontend steps:**
+1. Replace any `/api/sellers/notifications*` calls with `/api/notifications*`.
+2. Render the notification bell/drawer for both buyer and seller accounts.
+
+---
+
+## 3. Cart Availability & Stock Errors (`POST /api/cart/items`, `PUT /api/cart/items/{id}`)
+
+Both adding to cart (`POST /api/cart/items`) and updating quantity (`PUT /api/cart/items/{id}`) now validate that the product is `active` and that requested quantity (including existing cart quantity on add) does not exceed `stock_quantity` when `manage_stock` is `true`.
+
+Guest cart transfer (`POST /api/cart/transfer`) also skips inactive products and caps merged quantities at available stock.
+
+**Error response (`422`):**
+```json
+{
+  "success": false,
+  "status": "fail",
+  "status_code": 422,
+  "message": "Only 3 unit(s) of 'Modern Sofa' are available.",
+  "data": {
+    "available_stock": 3
+  }
+}
+```
+*(For inactive/unavailable items, `available_stock` is `0`.)*
+
+**New fields on each item in `CartResource` / `CartItemResource`:**
+```json
+{
+  "id": 12,
+  "quantity": 2,
+  "is_available": true,
+  "stock_status": "low_stock",
+  "max_quantity": 3
+}
+```
+- `stock_status`: `"in_stock"` | `"low_stock"` (≤ 5) | `"out_of_stock"` | `"unavailable"`
+- `max_quantity`: integer limit when `manage_stock` is `true`, or `null` when stock is unlimited
+
+**Frontend steps:**
+1. Handle `422` responses on add-to-cart and quantity-update calls by showing `error.data.message` and clamping quantity pickers to `error.data.data?.available_stock`.
+2. In the cart UI, disable checkout or show warnings if any item has `is_available === false` or `stock_status === "unavailable"` / `"out_of_stock"`, and set the quantity stepper max to `item.max_quantity` (when non-null).
+
+---
+
+## 4. Shipping & Checkout (`GET /api/checkout/shipping-methods`, `POST /api/checkout/calculate`)
+
+Shipping is now driven by the `shipping_rates` database table (with `config/checkout.php` fallback) and supports `free_above` free-shipping thresholds.
+
+**`GET /api/checkout/shipping-methods` item shape:**
+```json
+{
+  "id": "standard",
+  "name": "Standard Delivery",
+  "description": "Delivery in 3–5 business days",
+  "price": 1500,
+  "original_price": 1500,
+  "is_free": false,
+  "free_above": null,
+  "delivery_estimate": "3–5 business days"
+}
+```
+
+**Frontend steps:**
+1. Fetch shipping options from `GET /api/checkout/shipping-methods` rather than hardcoding rates.
+2. Call `POST /api/checkout/calculate` with `{ "shipping_method": selectedId }` whenever the cart or selected shipping method changes so effective prices (including `free_above` waivers) come from the server.
+3. Submit `POST /api/checkout/place-order` with flat fields (`shipping_name`, `shipping_address`, `shipping_city`, `shipping_state`, `shipping_postal_code`, `shipping_country`, `shipping_phone`, `shipping_method`, `notes`) and redirect the user to `data.payment.authorization_url`.
+
+---
+
+## 5. Product List Rooms, Product Detail Variants & Variant Images
+
+- **Product list (`GET /api/products`):** `ProductListResource` now includes `locations` (`[{ id, name }]`) and `subcategory` (string name).
+- **Product detail (`GET /api/products/{id}` & `GET /api/products/slug/{slug}`):** `ProductResource` now includes `variants[]`:
+  ```json
+  {
+    "id": 4,
+    "name": "Walnut / Large",
+    "price": "185000.00",
+    "manage_stock": true,
+    "stock_quantity": 5,
+    "is_in_stock": true,
+    "images": [{ "id": 9, "url": "https://..." }],
+    "attributes": [
+      {
+        "id": 1,
+        "name": "Color",
+        "value": { "id": 7, "name": "Walnut", "representation": { "hex": "#5C4033" } }
+      }
+    ]
+  }
+  ```
+- **Public variant reads:** `GET /api/products/{productId}/variants` and `GET /api/products/variants/{id}` work publicly for `active` products.
+- **Seller variant images:**
+  - Upload: `POST /api/products/variants/{id}/images` (`multipart/form-data` with `images[]`)
+  - Delete: `DELETE /api/products/variants/{id}/images/{imageId}`
+- **Non-active product visibility:** `GET /api/products/{id}` and `/slug/{slug}` now return `404` for `draft`, `paused`, or `denied` products unless requested by the owning seller or an admin.
+
+**Frontend steps:**
+1. Render room chips on product cards using `product.locations` from `GET /api/products`.
+2. On product detail pages, render variant selectors from `product.variants`, update displayed price/stock/gallery from the selected variant, and pass `variant_id` (instead of `product_id`) to `POST /api/cart/items`.
+3. On the seller product/variant editor, wire variant image upload/delete to `/api/products/variants/{id}/images*`.
+
+---
+
+## 6. Product Publishing & Required Attributes (`POST /api/products/{product}/publish`)
+
+Publishing now validates every `is_required: true` attribute defined on the product's subcategory schema (`subcategory_attributes` pivot).
+
+**Error response (`422`):**
+```json
+{
+  "success": false,
+  "status": "fail",
+  "status_code": 422,
+  "message": "Product cannot be published: Missing required attributes: Color, Upholstery Material"
+}
+```
+
+**Frontend steps:**
+1. Fetch the schema via `GET /api/attributes/subcategory/{subcategoryId}` and enforce `is_required` fields in the seller creation wizard before calling publish.
+2. Surface `422` publish errors directly on the review/publish step and link back to the attributes step.
+
+---
+
+## 7. Buyer Order Pagination (`GET /api/orders`)
+
+`GET /api/orders` now returns a paginated object instead of a flat array, accepting `?per_page=` (`1..100`, default `15`) and `?page=`.
+
+**Response shape:**
+```json
+{
+  "success": true,
+  "data": {
+    "orders": [ ... ],
+    "pagination": {
+      "current_page": 1,
+      "last_page": 3,
+      "per_page": 15,
+      "total": 42,
+      "has_more_pages": true
+    }
+  }
+}
+```
+
+**Frontend steps:**
+1. Update the buyer orders list/dashboard store to read `response.data.orders` and `response.data.pagination` instead of treating `response.data` as an array.
+2. Note that `GET /api/sellers/seller/orders` is still unpaginated and keeps the `/api/sellers/seller/orders` path for now.
+
+---
+
+## 8. Seller KYC Review Flow & Progress
+
+`POST /api/seller/verify-kyc` no longer auto-approves KYC on upload. It sets `kyc_status = "pending"` and clears `kyc_verified_at`. Files are stored privately and served only via `GET /api/sellers/{seller}/document` (owner or admin).
+
+**Seller progress (`GET /api/seller/progress`):**
+The `kyc_verification` item inside `data.optional_steps` now includes `status` and `rejection_reason`:
+```json
+{
+  "id": "kyc_verification",
+  "name": "KYC Verification",
+  "completed": false,
+  "status": "rejected",
+  "rejection_reason": "ID image is blurry",
+  "required": false
+}
+```
+(`status` values: `"none"` | `"pending"` | `"approved"` | `"rejected"`)
+
+**Admin KYC endpoints (require `role:admin`):**
+- `GET /api/admin/kyc/pending?per_page=20` → `{ sellers, pagination }`
+- `POST /api/admin/kyc/{seller}/approve`
+- `POST /api/admin/kyc/{seller}/reject` with `{ "reason": "..." }`
+
+**Frontend steps:**
+1. In the seller onboarding/KYC UI, display badges for `none`, `pending` ("Under Review"), `approved`, and `rejected` (showing `rejection_reason` and a resubmit form).
+2. Never link KYC images to `/storage/seller-documents/...`; fetch/download through `GET /api/sellers/{seller}/document` with credentials.
+3. Build the admin KYC review queue using `/api/admin/kyc/pending`, `/approve`, and `/reject`.
+
+---
+
+## 9. Catalogue & Taxonomy Endpoints
+
+- Public reads (`GET`) remain open on `/api/categories`, `/api/locations`, `/api/subcategories`, `/api/attributes`, `/api/attributes/{id}/values`.
+- All write verbs (`POST`, `PUT`, `PATCH`, `DELETE`) on those resources and `POST /api/attributes/subcategory/{id}/attach` require `auth:sanctum` + `role:admin`.
+- Subcategory filter flags (`is_filterable`) are enabled for seeded attributes (`2026_12_04_000001_enable_filters_for_seeded_subcategory_attributes`).

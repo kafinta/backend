@@ -86,6 +86,10 @@ class InventoryController extends ImprovedController
             $quantity = $request->input('quantity');
             $reason = $request->input('reason', 'Manual adjustment');
 
+            if ($product->manage_stock && ($product->stock_quantity + $quantity) < 0) {
+                return $this->respondWithError('Resulting stock quantity cannot be negative.', 422);
+            }
+
             $result = $product->adjustStock($quantity, $reason);
 
             if ($result) {
@@ -130,6 +134,10 @@ class InventoryController extends ImprovedController
             $quantity = $request->input('quantity');
             $reason = $request->input('reason', 'Manual adjustment');
 
+            if ($variant->manage_stock && ($variant->stock_quantity + $quantity) < 0) {
+                return $this->respondWithError('Resulting stock quantity cannot be negative.', 422);
+            }
+
             $result = $variant->adjustStock($quantity, $reason);
 
             if ($result) {
@@ -170,17 +178,23 @@ class InventoryController extends ImprovedController
 
             $adjustments = $request->input('adjustments');
 
-            // Verify ownership of all items before processing
+            // Verify ownership and resulting non-negative stock before processing
             foreach ($adjustments as $adjustment) {
                 if ($adjustment['type'] === 'product') {
                     $product = Product::find($adjustment['id']);
                     if (!$product || $product->user_id !== auth()->id()) {
                         return $this->respondWithError('Unauthorized access to product ID: ' . $adjustment['id'], 403);
                     }
+                    if ($product->manage_stock && ($product->stock_quantity + $adjustment['quantity']) < 0) {
+                        return $this->respondWithError('Resulting stock quantity cannot be negative for product ID: ' . $adjustment['id'], 422);
+                    }
                 } else {
                     $variant = Variant::find($adjustment['id']);
                     if (!$variant || $variant->product->user_id !== auth()->id()) {
                         return $this->respondWithError('Unauthorized access to variant ID: ' . $adjustment['id'], 403);
+                    }
+                    if ($variant->manage_stock && ($variant->stock_quantity + $adjustment['quantity']) < 0) {
+                        return $this->respondWithError('Resulting stock quantity cannot be negative for variant ID: ' . $adjustment['id'], 422);
                     }
                 }
             }

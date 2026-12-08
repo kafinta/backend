@@ -42,8 +42,9 @@ class VariantController extends ImprovedController
         try {
             $product = Product::findOrFail($productId);
 
-            // Check if user has permission to view this product's variants
-            if (!auth()->user()->hasRole('admin') && auth()->id() !== $product->user_id) {
+            // Allow public read access for active products; restrict drafts/inactive to owner or admin
+            $user = auth()->user();
+            if ($product->status !== 'active' && (!$user || (!$user->hasRole('admin') && $user->id !== $product->user_id))) {
                 return $this->respondWithError('Unauthorized access', 403);
             }
 
@@ -72,8 +73,9 @@ class VariantController extends ImprovedController
             $variant = Variant::with(['attributeValues.attribute', 'images'])->findOrFail($id);
             $product = $variant->product;
 
-            // Check if user has permission to view this variant
-            if (!auth()->user()->hasRole('admin') && auth()->id() !== $product->user_id) {
+            // Allow public read access for active products; restrict drafts/inactive to owner or admin
+            $user = auth()->user();
+            if ($product->status !== 'active' && (!$user || (!$user->hasRole('admin') && $user->id !== $product->user_id))) {
                 return $this->respondWithError('Unauthorized access', 403);
             }
 

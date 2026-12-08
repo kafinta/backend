@@ -88,13 +88,16 @@ class ShippingRate extends Model
     public static function allActive(float $subtotal = 0.0): array
     {
         try {
-            return static::active()->get()
-                ->map(fn($r) => $r->toApiArray($subtotal))
-                ->values()
-                ->toArray();
+            $rates = static::active()->get();
+            if ($rates->isNotEmpty()) {
+                return $rates->map(fn($r) => $r->toApiArray($subtotal))
+                    ->values()
+                    ->toArray();
+            }
         } catch (\Exception $e) {
             // Fall back to config if table doesn't exist yet
-            return array_values(config('checkout.shipping_methods', []));
         }
+
+        return array_values(config('checkout.shipping_methods', []));
     }
 }

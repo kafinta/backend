@@ -131,12 +131,13 @@ class CartController extends ImprovedController
             // Load relationships for resource
             $cartItem->load(['product', 'variant']);
 
-            // Compute pricing metadata for the returned cart item
+            // Compute pricing & availability metadata for the returned cart item
             $product = $cartItem->product;
             $cartItem->price = $cartItem->variant ? $cartItem->variant->price : ($product->hasActiveDiscount() ? $product->getDiscountedPrice() : $product->price);
             $cartItem->original_price = $cartItem->variant ? $cartItem->variant->price : $product->price;
             $cartItem->discount_amount = $cartItem->variant ? 0 : ($product->hasActiveDiscount() ? $product->getDiscountAmount() : 0);
             $cartItem->subtotal = $cartItem->price * $cartItem->quantity;
+            $this->cartService->populateAvailabilityMetadata($cartItem);
 
             // Get updated cart contents so session ID is available
             $cartContents = $this->cartService->getCartContents($sessionId);
@@ -151,14 +152,8 @@ class CartController extends ImprovedController
 
             return $response;
         } catch (\Exception $e) {
-            // Stock / availability errors should be 422, not 500
-            $availabilityMessages = ['not available', 'unit(s) of'];
-            foreach ($availabilityMessages as $phrase) {
-                if (str_contains($e->getMessage(), $phrase)) {
-                    return $this->respondWithError($e->getMessage(), 422, [
-                        'available_stock' => $e->getCode() ?: null,
-                    ]);
-                }
+            if ($availabilityResponse = $this->availabilityErrorResponse($e)) {
+                return $availabilityResponse;
             }
             return $this->respondWithError('Error adding to cart: ' . $e->getMessage(), 500);
         }
@@ -192,12 +187,13 @@ class CartController extends ImprovedController
             // Load relationships for resource
             $cartItem->load(['product', 'variant']);
 
-            // Compute pricing metadata for the returned cart item
+            // Compute pricing & availability metadata for the returned cart item
             $product = $cartItem->product;
             $cartItem->price = $cartItem->variant ? $cartItem->variant->price : ($product->hasActiveDiscount() ? $product->getDiscountedPrice() : $product->price);
             $cartItem->original_price = $cartItem->variant ? $cartItem->variant->price : $product->price;
             $cartItem->discount_amount = $cartItem->variant ? 0 : ($product->hasActiveDiscount() ? $product->getDiscountAmount() : 0);
             $cartItem->subtotal = $cartItem->price * $cartItem->quantity;
+            $this->cartService->populateAvailabilityMetadata($cartItem);
 
             // Get updated cart contents so session ID is available
             $cartContents = $this->cartService->getCartContents($sessionId);
@@ -214,6 +210,9 @@ class CartController extends ImprovedController
         } catch (\Exception $e) {
             if (str_contains($e->getMessage(), 'No query results for model')) {
                 return $this->respondWithError('Cart item not found', 404);
+            }
+            if ($availabilityResponse = $this->availabilityErrorResponse($e)) {
+                return $availabilityResponse;
             }
             return $this->respondWithError('Error updating cart item: ' . $e->getMessage(), 500);
         }
@@ -346,6 +345,26 @@ class CartController extends ImprovedController
         } catch (\Exception $e) {
             return $this->respondWithError('Error transferring guest cart: ' . $e->getMessage(), 500);
         }
+    }
+
+    /**
+     * Map cart stock / availability exceptions to a structured 422 response.
+     */
+    protected function availabilityErrorResponse(\Exception $e)
+    {
+        if (str_contains($e->getMessage(), 'unit(s) of')) {
+            return $this->respondWithError($e->getMessage(), 422, [
+                'available_stock' => (int) $e->getCode(),
+            ]);
+        }
+
+        if (str_contains($e->getMessage(), 'not available')) {
+            return $this->respondWithError($e->getMessage(), 422, [
+                'available_stock' => 0,
+            ]);
+        }
+
+        return null;
     }
 }
 

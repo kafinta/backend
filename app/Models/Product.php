@@ -266,7 +266,7 @@ class Product extends Model
         if (!$this->manage_stock) return true;
 
         $previousStock  = $this->stock_quantity;
-        $this->stock_quantity += $quantity;
+        $this->stock_quantity = max(0, $this->stock_quantity + $quantity);
         $previousStatus = $this->status;
 
         if ($previousStock <= 0 && $this->stock_quantity > 0 && $this->status === 'out_of_stock') {

@@ -32,7 +32,7 @@ class OrderController extends ImprovedController
     public function index(Request $request)
     {
         try {
-            $perPage = min((int) $request->input('per_page', 15), 100);
+            $perPage = max(1, min((int) $request->input('per_page', 15), 100));
 
             $orders = $this->orderService->getUserOrders($perPage);
             $orders->load(['orderItems.product', 'orderItems.variant', 'payment']);

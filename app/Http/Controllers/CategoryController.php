@@ -57,7 +57,7 @@ class CategoryController extends ImprovedController
         if ($request->hasFile('image_path')) {
             $image = $request->file('image_path');
             $imageName = time() . '_' . uniqid() . '.' . $image->getClientOriginalExtension();
-            $path = $image->storeAs('categories', $imageName);
+            $path = $image->storeAs('categories', $imageName, 'public');
 
             if (!$path) {
                 return $this->respondWithError('Image upload failed', 500);
@@ -98,7 +98,7 @@ class CategoryController extends ImprovedController
             // Store the new image
             $image = $request->file('image_path');
             $imageName = time() . '_' . uniqid() . '.' . $image->getClientOriginalExtension();
-            $path = $image->storeAs('categories', $imageName);
+            $path = $image->storeAs('categories', $imageName, 'public');
             $validatedData['image_path'] = '/storage/categories/' . $imageName;
         }
 

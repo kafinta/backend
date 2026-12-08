@@ -115,7 +115,7 @@ approve, or reject.
 
 ---
 
-## 6. Refunds ✅ Done
+## 6. Refunds ⬜ Not started
 
 **What was wrong:**  
 `OrderService::cancelOrder()` threw `'Paid orders cannot be cancelled until refunds are supported'`
@@ -133,7 +133,7 @@ for any paid order. No refund model, no Paystack refund call, no admin tooling.
 
 ---
 
-## 7. Payouts / earnings ✅ Done
+## 7. Payouts / earnings ⬜ Not started
 
 **What was wrong:**  
 No implementation existed. Sellers had no way to see earnings or request withdrawals.
@@ -165,10 +165,10 @@ No implementation existed. Sellers had no way to see earnings or request withdra
 | 2 | Order pagination | ✅ Done | `GET /orders?per_page=15`, max 100, returns pagination block |
 | 3 | Publish-time required attributes | ✅ Done | `reviewAndPublish` now validates `is_required` pivot attributes |
 | 4 | Cart availability check | ✅ Done | Stock + status checked on add-to-cart; 422 with `available_stock` |
-| 5 | KYC review flow | ✅ Done | `kyc_status` column, pending on submit, admin approve/reject endpoints |
+| 5 | KYC review flow | ✅ Done | `kyc_status` column, pending on submit, admin approve/reject endpoints, `Seller::$fillable` + `getProgress()` fixed |
 | 6 | Refunds | ⬜ Not started | — |
 | 7 | Payouts / earnings | ⬜ Not started | — |
 
 ---
 
-*Last updated: items 1–5 implemented and committed.*
+*See [BACKEND-CONTRACT-STATUS.md](BACKEND-CONTRACT-STATUS.md) for the full frontend contract & backend audit tracker.*

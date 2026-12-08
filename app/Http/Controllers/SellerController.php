@@ -216,6 +216,7 @@ class SellerController extends ImprovedController
 
             return $this->respondWithSuccess('KYC verification submitted successfully', 200, [
                 'seller' => $seller,
+                'kyc_status' => $seller->kyc_status,
                 'kyc_verified_at' => $seller->kyc_verified_at
             ]);
         } catch (\Exception $e) {
@@ -450,7 +451,9 @@ class SellerController extends ImprovedController
                 [
                     'id' => 'kyc_verification',
                     'name' => 'KYC Verification',
-                    'completed' => $seller->kyc_verified_at ? true : false,
+                    'completed' => ($seller->kyc_status === 'approved' || $seller->kyc_verified_at) ? true : false,
+                    'status' => $seller->kyc_status ?? ($seller->kyc_verified_at ? 'approved' : 'none'),
+                    'rejection_reason' => $seller->kyc_rejection_reason,
                     'required' => false,
                     'benefit' => 'Increase customer trust and unlock higher selling limits',
                     'estimated_time' => '10 minutes'
@@ -649,7 +652,7 @@ class SellerController extends ImprovedController
         if ($user->email_verified_at) $completedSteps[] = 'email_verification';
         if ($seller->phone_verified_at) $completedSteps[] = 'phone_verification';
         if ($seller->profile_completed_at) $completedSteps[] = 'profile_completion';
-        if ($seller->kyc_verified_at) $completedSteps[] = 'kyc_verification';
+        if ($seller->kyc_status === 'approved' || $seller->kyc_verified_at) $completedSteps[] = 'kyc_verification';
         if ($seller->agreement_completed_at) $completedSteps[] = 'agreement_acceptance';
         if ($seller->payment_info_completed_at) $completedSteps[] = 'payment_information';
         if ($seller->social_media_completed_at) $completedSteps[] = 'social_media';
@@ -671,7 +674,7 @@ class SellerController extends ImprovedController
         if (!$user->email_verified_at) $nextSteps[] = 'email_verification';
         if (!$seller->phone_verified_at) $nextSteps[] = 'phone_verification';
         if (!$seller->profile_completed_at || !$seller->business_category) $nextSteps[] = 'profile_completion';
-        if (!$seller->kyc_verified_at) $nextSteps[] = 'kyc_verification';
+        if ($seller->kyc_status !== 'approved' && !$seller->kyc_verified_at) $nextSteps[] = 'kyc_verification';
         if (!$seller->agreement_completed_at) $nextSteps[] = 'agreement_acceptance';
         if (!$seller->payment_info_completed_at) $nextSteps[] = 'payment_information';
         if (!$seller->social_media_completed_at) $nextSteps[] = 'social_media';
@@ -739,12 +742,20 @@ class SellerController extends ImprovedController
      */
     public function kycPending(Request $request)
     {
-        $perPage = min((int) $request->input('per_page', 20), 100);
+        $perPage = max(1, min((int) $request->input('per_page', 20), 100));
 
         $sellers = Seller::where('kyc_status', 'pending')
             ->with('user:id,username,email')
             ->orderBy('updated_at', 'asc') // oldest submission first
             ->paginate($perPage);
+
+        $sellers->getCollection()->each->makeHidden([
+            'id_number',
+            'bank_account_number',
+            'bank_routing_number',
+            'paypal_email',
+            'agreement_ip_address',
+        ]);
 
         return $this->respondWithSuccess('Pending KYC submissions retrieved', 200, [
             'sellers' => $sellers->items(),
@@ -812,7 +823,6 @@ class SellerController extends ImprovedController
             'kyc_status'           => 'rejected',
             'kyc_verified_at'      => null,
             'kyc_rejection_reason' => $request->input('reason'),
-            'is_verified'          => false,
         ]);
 
         Log::info('KYC rejected', [

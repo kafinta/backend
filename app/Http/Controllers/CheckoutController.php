@@ -43,7 +43,8 @@ class CheckoutController extends ImprovedController
             $shippingKey = $request->input('shipping_method', config('checkout.default_shipping_method'));
 
             $rate = ShippingRate::findActive($shippingKey);
-            if (!$rate) {
+            $fallbackOption = $rate ? null : config("checkout.shipping_methods.{$shippingKey}");
+            if (!$rate && !$fallbackOption) {
                 return $this->respondWithError('Invalid shipping method', 422);
             }
 
@@ -55,7 +56,7 @@ class CheckoutController extends ImprovedController
             }
 
             $subtotal      = (float) $cartContents['total_price'];
-            $shippingCost  = $rate->effectivePrice($subtotal);
+            $shippingCost  = $rate ? $rate->effectivePrice($subtotal) : (float) $fallbackOption['price'];
 
             $checkoutData = (object) [
                 'subtotal'         => $subtotal,

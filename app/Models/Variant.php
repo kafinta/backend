@@ -143,7 +143,7 @@ class Variant extends Model
         if (!$this->manage_stock) return true;
 
         $previousStock = $this->stock_quantity;
-        $this->stock_quantity += $quantity;
+        $this->stock_quantity = max(0, $this->stock_quantity + $quantity);
         $this->save();
 
         // Log stock movement for audit trail

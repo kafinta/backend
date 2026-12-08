@@ -24,7 +24,8 @@ class DatabaseSeeder extends Seeder
             CategorySeeder::class,
             SubcategorySeeder::class,
             AttributeValueSeeder::class,
-            ProductSeeder::class
+            ProductSeeder::class,
+            ShippingRateSeeder::class,
         ]);
     }
 }

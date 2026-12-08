@@ -43,7 +43,7 @@ class LocationController extends ImprovedController
         if ($request->hasFile('image_path')) {
             $image = $request->file('image_path');
             $imageName = time() . '_' . uniqid() . '_' . $image->getClientOriginalExtension();
-            $path = $image->storeAs('locations', $imageName);
+            $path = $image->storeAs('locations', $imageName, 'public');
 
             if (!$path) {
                 return $this->respondWithError('Image upload failed', 500);
@@ -84,7 +84,7 @@ class LocationController extends ImprovedController
             // Store the new image
             $image = $request->file('image_path');
             $imageName = time() . '_' . uniqid() . '_' . $image->getClientOriginalExtension();
-            $path = $image->storeAs('locations', $imageName);
+            $path = $image->storeAs('locations', $imageName, 'public');
             $validatedData['image_path'] = '/storage/locations/' . $imageName;
         }
 

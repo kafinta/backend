@@ -116,7 +116,7 @@ class SubcategoryController extends ImprovedController
         if ($request->hasFile('image_path')) {
             $image     = $request->file('image_path');
             $imageName = time() . '_' . uniqid() . '.' . $image->getClientOriginalExtension();
-            $path      = $image->storeAs('subcategories', $imageName);
+            $path      = $image->storeAs('subcategories', $imageName, 'public');
 
             if (!$path) {
                 return $this->respondWithError('Image upload failed', 500);
@@ -166,7 +166,7 @@ class SubcategoryController extends ImprovedController
             $image     = $request->file('image_path');
             $imageName = time() . '_' . uniqid() . '.' . $image->getClientOriginalExtension();
             $validatedData['image_path'] = '/storage/subcategories/' . $imageName;
-            $image->storeAs('subcategories', $imageName);
+            $image->storeAs('subcategories', $imageName, 'public');
         }
 
         $subcategory->update($validatedData);

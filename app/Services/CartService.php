@@ -195,13 +195,35 @@ class CartService
     public function updateCartItemQuantity($cartItemId, $quantity, $sessionId = null)
     {
         $cart = $this->getCurrentCart($sessionId);
-        $cartItem = $cart->cartItems()->findOrFail($cartItemId);
 
-        $cartItem->update([
-            'quantity' => $quantity
-        ]);
+        return DB::transaction(function () use ($cart, $cartItemId, $quantity) {
+            $cart = Cart::whereKey($cart->id)->lockForUpdate()->firstOrFail();
+            $cartItem = $cart->cartItems()->with(['product', 'variant'])->findOrFail($cartItemId);
 
-        return $cartItem;
+            $product = $cartItem->product;
+            $variant = $cartItem->variant;
+
+            if (!$product || $product->status !== 'active') {
+                $name = $product ? $product->name : 'This item';
+                throw new \Exception("'{$name}' is not available.");
+            }
+
+            $stockItem = $variant ?: $product;
+            if ($stockItem->manage_stock && $stockItem->stock_quantity < $quantity) {
+                $available = max(0, (int) $stockItem->stock_quantity);
+                $label = $variant ? "{$product->name} - {$variant->name}" : $product->name;
+                throw new \Exception(
+                    "Only {$available} unit(s) of '{$label}' are available.",
+                    $available
+                );
+            }
+
+            $cartItem->update([
+                'quantity' => $quantity
+            ]);
+
+            return $cartItem->refresh();
+        });
     }
 
     /**
@@ -262,6 +284,7 @@ class CartService
             $cartItem->original_price = $original_price;
             $cartItem->discount_amount = $discount_amount;
             $cartItem->subtotal = $subtotal;
+            $this->populateAvailabilityMetadata($cartItem);
 
             $item = [
                 'id' => $cartItem->id,
@@ -360,24 +383,43 @@ class CartService
         );
 
         // Transfer items from guest cart to user cart
-        foreach ($guestCart->cartItems as $guestItem) {
+        foreach ($guestCart->cartItems()->with(['product', 'variant'])->get() as $guestItem) {
+            $product = $guestItem->product;
+            $variant = $guestItem->variant;
+
+            if (!$product || $product->status !== 'active') {
+                continue;
+            }
+            if ($guestItem->variant_id && (!$variant || $variant->product_id !== $product->id)) {
+                continue;
+            }
+
+            $stockItem = $variant ?: $product;
+
             // Check if the same product/variant is already in the user's cart
             $existingItem = $userCart->cartItems()
                 ->where('product_id', $guestItem->product_id)
                 ->where('variant_id', $guestItem->variant_id)
                 ->first();
 
+            $targetQuantity = ($existingItem ? $existingItem->quantity : 0) + $guestItem->quantity;
+            if ($stockItem->manage_stock) {
+                $targetQuantity = min($targetQuantity, max(0, (int) $stockItem->stock_quantity));
+            }
+
+            if ($targetQuantity <= 0) {
+                continue;
+            }
+
             if ($existingItem) {
-                // Update quantity if the item already exists
                 $existingItem->update([
-                    'quantity' => $existingItem->quantity + $guestItem->quantity
+                    'quantity' => $targetQuantity
                 ]);
             } else {
-                // Create a new item in the user's cart
                 $userCart->cartItems()->create([
                     'product_id' => $guestItem->product_id,
                     'variant_id' => $guestItem->variant_id,
-                    'quantity' => $guestItem->quantity
+                    'quantity' => $targetQuantity
                 ]);
             }
         }
@@ -386,5 +428,38 @@ class CartService
         $guestCart->delete();
 
         return $userCart;
+    }
+
+    /**
+     * Populate pricing and stock/availability metadata on a CartItem for CartItemResource.
+     */
+    public function populateAvailabilityMetadata(CartItem $cartItem): void
+    {
+        $product = $cartItem->product;
+        $variant = $cartItem->variant;
+
+        if (!$product || $product->status !== 'active' || ($cartItem->variant_id && (!$variant || $variant->product_id !== $product->id))) {
+            $cartItem->is_available = false;
+            $cartItem->stock_status = 'unavailable';
+            $cartItem->max_quantity = 0;
+            return;
+        }
+
+        $stockItem = $variant ?: $product;
+        $cartItem->is_available = $stockItem->isInStock($cartItem->quantity);
+
+        if (!$stockItem->manage_stock) {
+            $cartItem->stock_status = 'in_stock';
+            $cartItem->max_quantity = null;
+        } elseif ($stockItem->stock_quantity <= 0) {
+            $cartItem->stock_status = 'out_of_stock';
+            $cartItem->max_quantity = 0;
+        } elseif ($stockItem->stock_quantity <= 5) {
+            $cartItem->stock_status = 'low_stock';
+            $cartItem->max_quantity = (int) $stockItem->stock_quantity;
+        } else {
+            $cartItem->stock_status = 'in_stock';
+            $cartItem->max_quantity = (int) $stockItem->stock_quantity;
+        }
     }
 }

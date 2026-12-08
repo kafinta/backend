@@ -15,6 +15,9 @@ class Seller extends Model
         'id_type',
         'id_number',
         'id_document',
+        'kyc_status',
+        'kyc_verified_at',
+        'kyc_rejection_reason',
         'is_verified',
         'rating',
         // Business category fields

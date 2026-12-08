@@ -53,9 +53,11 @@ class ProductService
             // Start with a base query
             $query = Product::query();
 
-            // For index view, load minimal data plus images and seller info
+            // For index view, load minimal data plus images, locations, subcategory and seller info
             if (!$isDetailedView) {
                 $query->with([
+                    'subcategory',
+                    'locations',
                     'user' => function($query) {
                         $query->select('id');
                         $query->with(['seller' => function($query) {

@@ -153,6 +153,11 @@ class ProductController extends ImprovedController
     public function show(Product $product)
     {
         try {
+            $user = auth('sanctum')->user() ?? auth()->user();
+            if ($product->status !== 'active' && (!$user || (!$user->hasRole('admin') && $user->id !== $product->user_id))) {
+                return $this->respondWithError('Product not found', 404);
+            }
+
             $product->load([
                 'category',
                 'subcategory',
@@ -201,6 +206,11 @@ class ProductController extends ImprovedController
                 return $this->respondWithError('Product not found', 404);
             }
 
+            $user = auth('sanctum')->user() ?? auth()->user();
+            if ($product->status !== 'active' && (!$user || (!$user->hasRole('admin') && $user->id !== $product->user_id))) {
+                return $this->respondWithError('Product not found', 404);
+            }
+
             return $this->respondWithSuccess('Product retrieved successfully', 200, new ProductResource($product));
         } catch (\Exception $e) {
             Log::error('Error retrieving product by slug', [
@@ -235,12 +245,14 @@ class ProductController extends ImprovedController
 
     // ===== STEP-BY-STEP PRODUCT CREATION =====
 
-    private function generateUniqueSlug(string $name): string
+    private function generateUniqueSlug(string $name, ?int $ignoreProductId = null): string
     {
         $baseSlug = \Illuminate\Support\Str::slug($name);
         $slug     = $baseSlug;
         $i        = 2;
-        while (Product::where('slug', $slug)->exists()) {
+        while (Product::where('slug', $slug)
+            ->when($ignoreProductId, fn($q) => $q->where('id', '!=', $ignoreProductId))
+            ->exists()) {
             $slug = $baseSlug . '-' . $i++;
         }
         return $slug;
@@ -394,8 +406,8 @@ class ProductController extends ImprovedController
                 }
             }
 
-            if (isset($data['name'])) {
-                $data['slug'] = \Illuminate\Support\Str::slug($data['name']);
+            if (isset($data['name']) && $data['name'] !== $product->name) {
+                $data['slug'] = $this->generateUniqueSlug($data['name'], $product->id);
             }
 
             if (isset($data['manage_stock']) && !$data['manage_stock']) {
@@ -594,7 +606,7 @@ class ProductController extends ImprovedController
                 return $this->respondWithError('Product cannot be published: Missing required information.', 422);
             }
 
-            if (!$product->attributeValues()->exists()) {
+            if ($product->subcategory && $product->subcategory->attributes()->exists() && !$product->attributeValues()->exists()) {
                 return $this->respondWithError('Product cannot be published: No attributes set.', 422);
             }
 
