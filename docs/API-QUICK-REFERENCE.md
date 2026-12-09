@@ -143,6 +143,7 @@ GET /api/products/featured
 POST /api/products/basic-info
 // price must be greater than zero
 // Optional status: draft | active (defaults to draft)
+// Maximum 10 images per product across creation, update, and upload
 ```
 
 ### Get Single Product & Variants

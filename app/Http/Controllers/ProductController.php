@@ -276,7 +276,7 @@ class ProductController extends ImprovedController
                 'status'          => 'sometimes|in:draft,active',
                 'manage_stock'    => 'required|boolean',
                 'stock_quantity'  => 'required_if:manage_stock,true|integer|min:0',
-                'images'          => 'sometimes|array',
+                'images'          => 'sometimes|array|max:' . ProductImageService::MAX_IMAGES_PER_PRODUCT,
                 'images.*'        => 'image|mimes:jpeg,png,jpg,gif|max:2048',
                 'discount_type'   => 'nullable|in:percent,fixed',
                 'discount_value'  => 'nullable|numeric|min:0',
@@ -375,7 +375,7 @@ class ProductController extends ImprovedController
                 'location_ids.*'    => 'integer|exists:locations,id',
                 'manage_stock'      => 'sometimes|boolean',
                 'stock_quantity'    => 'sometimes|integer|min:0',
-                'images'            => 'sometimes|array',
+                'images'            => 'sometimes|array|max:' . ProductImageService::MAX_IMAGES_PER_PRODUCT,
                 'images.*'          => 'image|mimes:jpeg,png,jpg,gif|max:2048',
                 'delete_image_ids'  => 'sometimes|array',
                 'delete_image_ids.*'=> 'integer|exists:images,id',
@@ -392,6 +392,18 @@ class ProductController extends ImprovedController
             $data        = $validator->validated();
             $locationIds = array_key_exists('location_ids', $data) ? ($data['location_ids'] ?? []) : null;
             unset($data['location_ids']);
+
+            $newImageCount = count($data['images'] ?? []);
+            if ($newImageCount > 0 && !$this->imageService->canAddImages(
+                $product,
+                $newImageCount,
+                $data['delete_image_ids'] ?? []
+            )) {
+                return $this->respondWithError(
+                    'Cannot add images. Maximum limit of ' . ProductImageService::MAX_IMAGES_PER_PRODUCT . ' would be exceeded.',
+                    422
+                );
+            }
 
             if (isset($data['discount_type'])) {
                 if (!isset($data['discount_value'])) {
@@ -567,12 +579,19 @@ class ProductController extends ImprovedController
             }
 
             $validator = Validator::make($request->all(), [
-                'images'   => 'required|array',
+                'images'   => 'required|array|max:' . ProductImageService::MAX_IMAGES_PER_PRODUCT,
                 'images.*' => 'required|image|mimes:jpeg,png,jpg,gif|max:2048',
             ]);
 
             if ($validator->fails()) {
                 return $this->respondWithError($validator->errors(), 422);
+            }
+
+            if (!$this->imageService->canAddImages($product, count($request->file('images', [])))) {
+                return $this->respondWithError(
+                    'Cannot add images. Maximum limit of ' . ProductImageService::MAX_IMAGES_PER_PRODUCT . ' would be exceeded.',
+                    422
+                );
             }
 
             foreach ($request->file('images') as $imageFile) {

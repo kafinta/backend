@@ -52,7 +52,7 @@ Consolidated tracker covering:
 | `ONB-01 / 06 / 13 / 14` | Real phone OTP, multi-file KYC persistence, phone format, category IDs | ⬜ Not Started | `verifyPhone` still checks `"123456"`, `verifyKYC` persists only `documentPaths[0]`, phone format is unchecked, and `business_category` is still a string. |
 | `PRD-03` | Disallow `inactive` on create | ✅ Done | `POST /api/products/basic-info` now accepts only `draft` or `active` statuses. |
 | `PRD-04` | Require product price greater than zero | ✅ Done | Product create and update validation now reject prices of zero or less. |
-| `PRD-05` | Enforce image cap across product upload endpoints | ⬜ Not Started | `ProductImageService` defines a 10-image cap, but product create, update, and direct upload paths bypass it. |
+| `PRD-05` | Enforce image cap across product upload endpoints | ✅ Done | Product creation, update, and direct upload now enforce the shared 10-image-per-product maximum, including existing images and requested deletions. |
 | `INV-06` | Enforce non-negative stock bounds on adjustments | ✅ Done | `InventoryController` returns `422` if an adjustment would take `stock_quantity` below `0`, and model `adjustStock()` clamps at `0`. |
 | `NOTIF-02` | Move notification routes to `/api/notifications/*` | ✅ Done | Moved out of `/api/sellers` prefix to `/api/notifications/*` for all authenticated users. |
 | `NOTIF-04` | Invoke `notifyLowStock()` / `notifyOutOfStock()` | ⬜ Not Started | Methods exist in `NotificationService` but are not triggered when stock drops during orders or adjustments. |

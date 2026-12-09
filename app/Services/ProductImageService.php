@@ -12,9 +12,10 @@ use App\Services\FileService;
 
 class ProductImageService
 {
+    public const MAX_IMAGES_PER_PRODUCT = 10;
+
     protected $disk = 'public';
     protected $path = 'products';
-    protected $maxImagesPerProduct = 10; // Configurable maximum images per product
     protected $fileService;
 
     /**
@@ -43,6 +44,12 @@ class ProductImageService
      */
     public function handleImageUpdate(Product $product, array $imagePaths, array $imageIdsToDelete = []): array
     {
+        if (!$this->canAddImages($product, count($imagePaths), $imageIdsToDelete)) {
+            throw new \InvalidArgumentException(
+                'Cannot add images. Maximum limit of ' . self::MAX_IMAGES_PER_PRODUCT . ' would be exceeded.'
+            );
+        }
+
         // Log the update operation
         Log::info('Handling image update for product', [
             'product_id' => $product->id,
@@ -112,9 +119,9 @@ class ProductImageService
      */
     public function processProductImages(array $imagePaths, Product $product, bool $isPrimary = false): array
     {
-        if ($product->images()->count() + count($imagePaths) > $this->maxImagesPerProduct) {
+        if (!$this->canAddImages($product, count($imagePaths))) {
             throw new \InvalidArgumentException(
-                "Cannot add images. Maximum limit of {$this->maxImagesPerProduct} would be exceeded."
+                'Cannot add images. Maximum limit of ' . self::MAX_IMAGES_PER_PRODUCT . ' would be exceeded.'
             );
         }
 
@@ -148,9 +155,9 @@ class ProductImageService
      */
     public function uploadImages(Product $product, array $images, bool $isPrimary = false): array
     {
-        if ($product->images()->count() + count($images) > $this->maxImagesPerProduct) {
+        if (!$this->canAddImages($product, count($images))) {
             throw new \InvalidArgumentException(
-                "Cannot add images. Maximum limit of {$this->maxImagesPerProduct} would be exceeded."
+                'Cannot add images. Maximum limit of ' . self::MAX_IMAGES_PER_PRODUCT . ' would be exceeded.'
             );
         }
 
@@ -189,6 +196,17 @@ class ProductImageService
         }
 
         return $imageIds;
+    }
+
+    public function canAddImages(Product $product, int $newImageCount, array $imageIdsToDelete = []): bool
+    {
+        $images = $product->images();
+        $existingCount = $images->count();
+        $deleteCount = empty($imageIdsToDelete)
+            ? 0
+            : $images->whereIn('id', $imageIdsToDelete)->count();
+
+        return $existingCount - $deleteCount + $newImageCount <= self::MAX_IMAGES_PER_PRODUCT;
     }
 
     /**
