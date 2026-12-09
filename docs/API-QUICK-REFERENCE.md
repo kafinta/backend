@@ -141,6 +141,7 @@ GET /api/products/featured
 ### Create Product Basic Information
 ```javascript
 POST /api/products/basic-info
+// price must be greater than zero
 // Optional status: draft | active (defaults to draft)
 ```
 

@@ -269,7 +269,7 @@ class ProductController extends ImprovedController
             $validator = Validator::make($request->all(), [
                 'name'            => 'required|string|max:255',
                 'description'     => 'required|string',
-                'price'           => 'required|numeric|min:0',
+                'price'           => 'required|numeric|gt:0',
                 'subcategory_id'  => 'required|exists:subcategories,id',
                 'location_ids'    => 'nullable|array',
                 'location_ids.*'  => 'integer|exists:locations,id',
@@ -369,7 +369,7 @@ class ProductController extends ImprovedController
             $validator = Validator::make($request->all(), [
                 'name'              => 'sometimes|string|max:255',
                 'description'       => 'sometimes|string',
-                'price'             => 'sometimes|numeric|min:0',
+                'price'             => 'sometimes|numeric|gt:0',
                 'subcategory_id'    => 'sometimes|exists:subcategories,id',
                 'location_ids'      => 'sometimes|nullable|array',
                 'location_ids.*'    => 'integer|exists:locations,id',
