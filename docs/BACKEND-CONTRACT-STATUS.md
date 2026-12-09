@@ -30,7 +30,7 @@ Consolidated tracker covering:
 | `PAY-01` | Unpaid order reservation & restock expiry | ⬜ Not Started | `OrderService::createOrder` decrements stock and clears the cart at order creation; abandoned unpaid orders are not automatically expired/restocked yet. |
 | `CRT-01 / 02 / 03` | Cart validation & item availability metadata | ✅ Done | `POST /api/cart/items` and `PUT /api/cart/items/{id}` reject inactive products and over-stock requests with `422` (`data.available_stock`). `transferGuestCart` skips inactive items and caps merged quantities to stock. `CartItemResource` now emits `is_available`, `stock_status` (`in_stock` \| `low_stock` \| `out_of_stock` \| `unavailable`), and `max_quantity`. |
 | `PRD-02` | Required attributes check on publish | ✅ Done | `POST /api/products/{product}/publish` validates every `is_required` attribute on the subcategory pivot and returns `422` listing missing attribute names. Subcategories with no schema attributes are no longer blocked. |
-| `A-06` | Add `email` validation rule on signup | ⬜ Not Started | `UserController::validateUserInfo()` still uses `required\|unique:users` without the `email` rule. |
+| `A-06` | Add `email` validation rule on signup | ✅ Done | `UserController::validateUserInfo()` now validates email format and uniqueness. |
 | `NOTIF-03` | Reliable verification & password-reset mail delivery | ✅ Done | Web container runs a co-located `database` queue worker (`conf/supervisor/supervisord.conf`, `scripts/queue-worker.sh`) with `high,default` priority and Brevo HTTP API transport (`MAIL_MAILER=brevo`). |
 
 ### 3. P2 — Missing Backend Contracts Blocking UI Features

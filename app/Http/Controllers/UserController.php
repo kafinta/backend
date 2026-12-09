@@ -214,7 +214,7 @@ class UserController extends ImprovedController
     public function validateUserInfo()
     {
         return Validator::make(request()->all(), [
-            'email' => 'required|unique:users',
+            'email' => 'required|email|unique:users,email',
             'username' => 'required|unique:users',
             'password' => 'required|min:8',
             'phone_number' => 'nullable|string|max:20'
