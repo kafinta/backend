@@ -6,11 +6,37 @@ use App\Http\Controllers\ImprovedController;
 use App\Http\Resources\LocationResource;
 use App\Models\Location;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
 
 class LocationController extends ImprovedController
 {
-    public function index() {
-        $locations = Location::all();
+    public function index(Request $request) {
+        $validator = Validator::make($request->all(), [
+            'per_page' => 'sometimes|integer|min:1|max:100',
+            'page' => 'sometimes|integer|min:1',
+        ]);
+
+        if ($validator->fails()) {
+            return $this->respondWithError($validator->errors(), 422);
+        }
+
+        $query = Location::query();
+        if ($request->hasAny(['per_page', 'page'])) {
+            $locations = $query->paginate($request->input('per_page', 15));
+
+            return $this->respondWithSuccess('Locations Fetched Successfully', 200, [
+                'locations' => LocationResource::collection($locations->items()),
+                'pagination' => [
+                    'current_page' => $locations->currentPage(),
+                    'last_page' => $locations->lastPage(),
+                    'per_page' => $locations->perPage(),
+                    'total' => $locations->total(),
+                    'has_more_pages' => $locations->hasMorePages(),
+                ],
+            ]);
+        }
+
+        $locations = $query->get();
         return $this->respondWithSuccess("Locations Fetched Successfully", 200, LocationResource::collection($locations));
     }
 

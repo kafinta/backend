@@ -151,12 +151,18 @@ GET /api/products/variants/{variantId}
 
 ```javascript
 GET /api/categories
+GET /api/categories?per_page=20&page=1
 GET /api/categories/{id}/products
 GET /api/locations
+GET /api/locations?per_page=20&page=1
 GET /api/locations/{id}/categories
 GET /api/locations/{id}/products
 GET /api/subcategories?category_id=1
 ```
+
+Category and location indexes remain unpaginated unless `per_page` or `page` is supplied.
+When paginated, `data` contains the resource list (`categories` or `locations`) and a
+`pagination` object. `per_page` defaults to 15 and accepts 1–100; `page` must be at least 1.
 
 ## 🛒 Shopping Cart
 

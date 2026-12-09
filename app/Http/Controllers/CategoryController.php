@@ -8,13 +8,39 @@ use App\Models\Category;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
 
 
 class CategoryController extends ImprovedController
 {
-    public function index()
+    public function index(Request $request)
     {
-        $categories = Category::all();
+        $validator = Validator::make($request->all(), [
+            'per_page' => 'sometimes|integer|min:1|max:100',
+            'page' => 'sometimes|integer|min:1',
+        ]);
+
+        if ($validator->fails()) {
+            return $this->respondWithError($validator->errors(), 422);
+        }
+
+        $query = Category::query();
+        if ($request->hasAny(['per_page', 'page'])) {
+            $categories = $query->paginate($request->input('per_page', 15));
+
+            return $this->respondWithSuccess('Categories fetched successfully', 200, [
+                'categories' => CategoryResource::collection($categories->items()),
+                'pagination' => [
+                    'current_page' => $categories->currentPage(),
+                    'last_page' => $categories->lastPage(),
+                    'per_page' => $categories->perPage(),
+                    'total' => $categories->total(),
+                    'has_more_pages' => $categories->hasMorePages(),
+                ],
+            ]);
+        }
+
+        $categories = $query->get();
         return $this->respondWithSuccess('Categories fetched successfully', 200, CategoryResource::collection($categories));
     }
 

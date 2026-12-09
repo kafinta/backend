@@ -56,7 +56,7 @@ Consolidated tracker covering:
 | `NOTIF-04` | Invoke `notifyLowStock()` / `notifyOutOfStock()` | ⬜ Not Started | Methods exist in `NotificationService` but are not triggered when stock drops during orders or adjustments. |
 | `REV-05 / 06 / 07` | Real `verified_purchase`, `latest_reviews` loading, image shape | ⬜ Not Started | `ReviewResource` still hardcodes `'verified_purchase' => true`. |
 | `CAT-03` | Fix storage disk mismatch on taxonomy images | ✅ Done | `CategoryController`, `SubcategoryController`, and `LocationController` now pass `'public'` disk to `storeAs()` so files save to `storage/app/public/...` matching `/storage/...` URLs. |
-| `CAT-09` | Optional pagination on `/categories` & `/locations` | ⬜ Not Started | Both currently return full unpaginated lists. |
+| `CAT-09` | Optional pagination on `/categories` & `/locations` | ✅ Done | Both endpoints retain the existing unpaginated response by default; `?per_page=` or `?page=` enables pagination (default 15, max 100). |
 | `A-09` | Review 30-day remember-me session on unverified signups | ⬜ Not Started | `UserController::register()` still calls `Auth::guard('web')->login($user, true)`. |
 
 ---
