@@ -273,7 +273,7 @@ class ProductController extends ImprovedController
                 'subcategory_id'  => 'required|exists:subcategories,id',
                 'location_ids'    => 'nullable|array',
                 'location_ids.*'  => 'integer|exists:locations,id',
-                'status'          => 'sometimes|in:draft,active,inactive',
+                'status'          => 'sometimes|in:draft,active',
                 'manage_stock'    => 'required|boolean',
                 'stock_quantity'  => 'required_if:manage_stock,true|integer|min:0',
                 'images'          => 'sometimes|array',

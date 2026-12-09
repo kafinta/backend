@@ -138,6 +138,12 @@ GET /api/products/trending
 GET /api/products/featured
 ```
 
+### Create Product Basic Information
+```javascript
+POST /api/products/basic-info
+// Optional status: draft | active (defaults to draft)
+```
+
 ### Get Single Product & Variants
 ```javascript
 GET /api/products/{id}
