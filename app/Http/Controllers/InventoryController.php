@@ -90,15 +90,25 @@ class InventoryController extends ImprovedController
                 return $this->respondWithError('Resulting stock quantity cannot be negative.', 422);
             }
 
+            $previousStock = (int) $product->stock_quantity;
             $result = $product->adjustStock($quantity, $reason);
 
             if ($result) {
+                $freshProduct = $product->fresh();
+                if ($freshProduct->manage_stock) {
+                    $this->inventoryService->notifyIfThresholdCrossed(
+                        $freshProduct,
+                        $previousStock,
+                        (int) $freshProduct->stock_quantity
+                    );
+                }
+
                 return $this->respondWithSuccess(
                     'Stock adjusted successfully',
                     200,
                     [
                         'product_id' => $product->id,
-                        'new_stock_quantity' => $product->fresh()->stock_quantity,
+                        'new_stock_quantity' => $freshProduct->stock_quantity,
                         'adjustment' => $quantity,
                         'reason' => $reason
                     ]
@@ -138,15 +148,25 @@ class InventoryController extends ImprovedController
                 return $this->respondWithError('Resulting stock quantity cannot be negative.', 422);
             }
 
+            $previousStock = (int) $variant->stock_quantity;
             $result = $variant->adjustStock($quantity, $reason);
 
             if ($result) {
+                $freshVariant = $variant->fresh('product');
+                if ($freshVariant->manage_stock && $freshVariant->product) {
+                    $this->inventoryService->notifyIfThresholdCrossed(
+                        $freshVariant->product,
+                        $previousStock,
+                        (int) $freshVariant->stock_quantity
+                    );
+                }
+
                 return $this->respondWithSuccess(
                     'Stock adjusted successfully',
                     200,
                     [
                         'variant_id' => $variant->id,
-                        'new_stock_quantity' => $variant->fresh()->stock_quantity,
+                        'new_stock_quantity' => $freshVariant->stock_quantity,
                         'adjustment' => $quantity,
                         'reason' => $reason
                     ]

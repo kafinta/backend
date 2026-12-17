@@ -153,7 +153,13 @@ class OrderService
 
                 $stockItem = $variant ?: $product;
                 if ($stockItem->manage_stock) {
+                    $previousStock = (int) $stockItem->stock_quantity;
                     $stockItem->decrement('stock_quantity', $cartItem->quantity);
+                    $newStock = max(0, $previousStock - (int) $cartItem->quantity);
+
+                    DB::afterCommit(function () use ($product, $previousStock, $newStock) {
+                        app(InventoryService::class)->notifyIfThresholdCrossed($product, $previousStock, $newStock);
+                    });
                 }
             }
 

@@ -58,12 +58,23 @@ class InventoryService
                 if ($adjustment['type'] === 'product') {
                     $product = Product::find($adjustment['id']);
                     if ($product) {
+                        $previousStock = (int) $product->stock_quantity;
                         $product->adjustStock($adjustment['quantity']);
+                        if ($product->manage_stock) {
+                            $newStock = (int) $product->stock_quantity;
+                            DB::afterCommit(fn () => $this->notifyIfThresholdCrossed($product, $previousStock, $newStock));
+                        }
                     }
                 } else {
-                    $variant = Variant::find($adjustment['id']);
+                    $variant = Variant::with('product')->find($adjustment['id']);
                     if ($variant) {
+                        $previousStock = (int) $variant->stock_quantity;
                         $variant->adjustStock($adjustment['quantity']);
+                        if ($variant->manage_stock && $variant->product) {
+                            $newStock = (int) $variant->stock_quantity;
+                            $product = $variant->product;
+                            DB::afterCommit(fn () => $this->notifyIfThresholdCrossed($product, $previousStock, $newStock));
+                        }
                     }
                 }
             }
@@ -145,5 +156,26 @@ class InventoryService
             }
             return true;
         });
+    }
+
+    /**
+     * Dispatch low-stock or out-of-stock notifications when a managed item crosses a threshold.
+     */
+    public function notifyIfThresholdCrossed(Product $product, int $previousStock, int $newStock, int $threshold = 5): void
+    {
+        try {
+            $notificationService = app(NotificationService::class);
+
+            if ($previousStock > 0 && $newStock <= 0) {
+                $notificationService->notifyOutOfStock($product);
+            } elseif ($previousStock > $threshold && $newStock > 0 && $newStock <= $threshold) {
+                $notificationService->notifyLowStock($product, $newStock, $threshold);
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to dispatch stock threshold notification', [
+                'product_id' => $product->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 }
