@@ -113,17 +113,19 @@ class ProductResource extends JsonResource
                 'review_count'                => $this->when(
                     isset($this->active_reviews_count),
                     $this->active_reviews_count,
-                    $this->reviews()->where('status', 'active')->count()
+                    $this->reviews()->where('status', 'active')->whereNull('parent_review_id')->count()
                 ),
             ],
 
             'latest_reviews' => $this->whenLoaded('reviews', function () {
                 return $this->reviews
                     ->where('status', 'active')
+                    ->whereNull('parent_review_id')
                     ->sortByDesc('created_at')
                     ->take(3)
                     ->values()
                     ->map(function ($review) {
+                        $sum = $review->value_for_money + $review->true_to_description + $review->product_quality + $review->shipping;
                         return [
                             'id'   => $review->id,
                             'user' => $review->user ? [
@@ -134,8 +136,10 @@ class ProductResource extends JsonResource
                             'true_to_description'  => $review->true_to_description,
                             'product_quality'      => $review->product_quality,
                             'shipping'             => $review->shipping,
+                            'overall_rating'       => $sum > 0 ? round($sum / 4, 2) : null,
                             'comment'              => $review->comment,
-                            'images'               => $review->images,
+                            'images'               => array_values(is_array($review->images) ? $review->images : []),
+                            'verified_purchase'    => (bool) ($review->verified_purchase ?? false),
                             'created_at'           => $review->created_at,
                             'replies'              => $review->replies->map(fn($reply) => [
                                 'id'         => $reply->id,

@@ -165,11 +165,19 @@ class ProductController extends ImprovedController
                 'locations',
                 'attributeValues.attribute',
                 'variants' => fn($q) => $q->with(['images', 'attributeValues.attribute']),
+                'reviews' => fn($q) => $q->where('status', 'active')
+                    ->whereNull('parent_review_id')
+                    ->with(['user', 'replies.user'])
+                    ->latest()
+                    ->limit(3),
                 'user' => function ($query) {
                     $query->select('id');
                     $query->with(['seller' => fn($q) => $q->select('id', 'user_id', 'business_name')]);
                 },
+            ])->loadCount([
+                'reviews as active_reviews_count' => fn($q) => $q->where('status', 'active')->whereNull('parent_review_id'),
             ]);
+            $this->attachVerifiedPurchaseFlags($product);
 
             return $this->respondWithSuccess('Product retrieved successfully', 200, new ProductResource($product));
         } catch (\Exception $e) {
@@ -196,11 +204,20 @@ class ProductController extends ImprovedController
                     'locations',
                     'attributeValues.attribute',
                     'variants' => fn($q) => $q->with(['images', 'attributeValues.attribute']),
+                    'reviews' => fn($q) => $q->where('status', 'active')
+                        ->whereNull('parent_review_id')
+                        ->with(['user', 'replies.user'])
+                        ->latest()
+                        ->limit(3),
                     'user' => function ($query) {
                         $query->select('id');
                         $query->with(['seller' => fn($q) => $q->select('id', 'user_id', 'business_name')]);
                     },
-                ])->first();
+                ])
+                ->withCount([
+                    'reviews as active_reviews_count' => fn($q) => $q->where('status', 'active')->whereNull('parent_review_id'),
+                ])
+                ->first();
 
             if (!$product) {
                 return $this->respondWithError('Product not found', 404);
@@ -210,6 +227,8 @@ class ProductController extends ImprovedController
             if ($product->status !== 'active' && (!$user || (!$user->hasRole('admin') && $user->id !== $product->user_id))) {
                 return $this->respondWithError('Product not found', 404);
             }
+
+            $this->attachVerifiedPurchaseFlags($product);
 
             return $this->respondWithSuccess('Product retrieved successfully', 200, new ProductResource($product));
         } catch (\Exception $e) {
@@ -241,6 +260,24 @@ class ProductController extends ImprovedController
             Log::error('Error deleting product', ['error' => $e->getMessage()]);
             return $this->respondWithError('Error deleting product: ' . $e->getMessage(), 500);
         }
+    }
+
+    private function attachVerifiedPurchaseFlags(Product $product): void
+    {
+        if (!$product->relationLoaded('reviews') || $product->reviews->isEmpty()) {
+            return;
+        }
+
+        $verifiedUserIds = \App\Models\Order::where('status', 'delivered')
+            ->whereHas('orderItems', fn($q) => $q->where('product_id', $product->id))
+            ->pluck('user_id')
+            ->filter()
+            ->unique()
+            ->all();
+
+        $product->reviews->each(function ($review) use ($verifiedUserIds) {
+            $review->verified_purchase = in_array($review->user_id, $verifiedUserIds, true);
+        });
     }
 
     // ===== STEP-BY-STEP PRODUCT CREATION =====

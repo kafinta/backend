@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use App\Models\Order;
 use App\Models\Review;
 use App\Models\Product;
 use Illuminate\Support\Facades\Auth;
@@ -14,7 +15,29 @@ class ReviewController extends Controller
     public function index($productId)
     {
         $product = Product::findOrFail($productId);
-        $reviews = $product->reviews()->where('status', 'active')->with(['user', 'replies.user'])->latest()->paginate(10);
+        $reviews = $product->reviews()
+            ->where('status', 'active')
+            ->whereNull('parent_review_id')
+            ->with(['user', 'replies.user', 'helpfulVotes'])
+            ->latest()
+            ->paginate(10);
+
+        $verifiedUserIds = Order::where('status', 'delivered')
+            ->whereHas('orderItems', fn($q) => $q->where('product_id', $product->id))
+            ->pluck('user_id')
+            ->filter()
+            ->unique()
+            ->all();
+
+        $reviews->getCollection()->each(function ($review) use ($verifiedUserIds) {
+            $review->verified_purchase = in_array($review->user_id, $verifiedUserIds, true);
+            if ($review->relationLoaded('replies')) {
+                $review->replies->each(function ($reply) use ($verifiedUserIds) {
+                    $reply->verified_purchase = in_array($reply->user_id, $verifiedUserIds, true);
+                });
+            }
+        });
+
         return response()->json([
             'reviews' => $reviews->map(fn($r) => new \App\Http\Resources\ReviewResource($r)),
             'pagination' => [
@@ -55,6 +78,7 @@ class ReviewController extends Controller
             'product_id' => $product->id,
             'user_id' => $user->id,
         ]));
+        $review->verified_purchase = true;
         return new \App\Http\Resources\ReviewResource($review->load('user', 'replies.user'));
     }
 
@@ -76,7 +100,11 @@ class ReviewController extends Controller
             return response()->json(['errors' => $validator->errors()], 422);
         }
         $review->update($validator->validated());
-        return new \App\Http\Resources\ReviewResource($review->fresh()->load('user', 'replies.user'));
+        $fresh = $review->fresh()->load('user', 'replies.user');
+        $fresh->verified_purchase = $fresh->user && $fresh->product
+            ? $this->userCanReview($fresh->user, $fresh->product)
+            : false;
+        return new \App\Http\Resources\ReviewResource($fresh);
     }
 
     // Delete own review

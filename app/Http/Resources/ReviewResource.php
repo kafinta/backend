@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Models\Order;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 class ReviewResource extends JsonResource
@@ -27,7 +28,7 @@ class ReviewResource extends JsonResource
             'product_quality' => $this->product_quality,
             'shipping' => $this->shipping,
             'comment' => $this->comment,
-            'images' => $this->images,
+            'images' => array_values(is_array($this->images) ? $this->images : []),
             'status' => $this->status,
             'created_at' => $this->created_at,
             'replies' => ReviewResource::collection($this->whenLoaded('replies')),
@@ -36,7 +37,12 @@ class ReviewResource extends JsonResource
             'overall_rating' => $this->hasAspectRatings() ? round((
                 $this->value_for_money + $this->true_to_description + $this->product_quality + $this->shipping
             ) / 4, 2) : null,
-            'verified_purchase' => true, // Always true for now
+            'verified_purchase' => isset($this->verified_purchase)
+                ? (bool) $this->verified_purchase
+                : ($this->user_id ? Order::where('user_id', $this->user_id)
+                    ->where('status', 'delivered')
+                    ->whereHas('orderItems', fn ($q) => $q->where('product_id', $this->product_id))
+                    ->exists() : false),
             'helpful_votes' => $this->helpful_votes_count,
         ];
     }
