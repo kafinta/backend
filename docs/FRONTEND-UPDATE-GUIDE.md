@@ -107,7 +107,9 @@ Shipping is now driven by the `shipping_rates` database table (with `config/chec
 
 ## 5. Product List Rooms, Product Detail Variants & Variant Images
 
-- **Product list (`GET /api/products`):** `ProductListResource` now includes `locations` (`[{ id, name }]`) and `subcategory` (string name).
+- **Product list (`GET /api/products`):** `ProductListResource` now includes `locations` (`[{ id, name }]`), `subcategory` (string name), `active_reviews_count`, `overall_rating`, and `sales_count`.
+- **Filterable ranking & discount-aware price filters:** `GET /api/products` now supports `sort_by=top` and `sort_by=trending` combined with all existing filters (`category_id`, `subcategory_id`, `location_id[]`, `is_featured`, `min_price`/`max_price`, `attributes`). `min_price`/`max_price` now filter against active discounted prices.
+- **Reviews (`ProductResource` & `GET /api/products/{id}/reviews`):** `verified_purchase` is now derived from delivered order history, `images` is always normalized as an array (`[]` when empty), and `ProductResource::latest_reviews` is eager-loaded with top-3 active parent reviews.
 - **Product detail (`GET /api/products/{id}` & `GET /api/products/slug/{slug}`):** `ProductResource` now includes `variants[]`:
   ```json
   {
@@ -217,10 +219,24 @@ The `kyc_verification` item inside `data.optional_steps` now includes `status` a
 ```
 (`status` values: `"none"` | `"pending"` | `"approved"` | `"rejected"`)
 
-**Admin KYC endpoints (require `role:admin`):**
-- `GET /api/admin/kyc/pending?per_page=20` → `{ sellers, pagination }`
-- `POST /api/admin/kyc/{seller}/approve`
-- `POST /api/admin/kyc/{seller}/reject` with `{ "reason": "..." }`
+- **Admin KYC endpoints (require `role:admin`):**
+  - `GET /api/admin/kyc/pending?per_page=20` → `{ sellers, pagination }`
+  - `POST /api/admin/kyc/{seller}/approve`
+  - `POST /api/admin/kyc/{seller}/reject` with `{ "reason": "..." }`
+  - `GET /api/sellers/{seller}/document?index=0|1` — downloads front/back KYC document when multiple files are uploaded (`id_documents[]` persisted).
+- **Phone verification (`POST /api/seller/verify-phone`):** Now validates phone number format (`min:7`, `max:20`).
+
+---
+
+## 11. Signup, Product Validation & Unpaid Order Expiry
+
+- **Signup email validation:** `POST /api/user/signup` now validates `email` format (`required|email|unique:users,email`).
+- **Product creation & upload validation:**
+  - `POST /api/products/basic-info` accepts only `status: "draft" | "active"` (rejects `"inactive"` on create).
+  - Product create and update require `price > 0`.
+  - Maximum **10 images per product** is enforced across creation, update (counting existing minus deleted), and `POST /api/products/{product}/images`.
+- **Unpaid order expiry (`orders:expire-unpaid`):** Pending unpaid orders older than `CHECKOUT_UNPAID_ORDER_EXPIRY_MINUTES` (default `30` min) are automatically cancelled and restocked by the scheduler (`everyFiveMinutes`).
+- **Stock alerts:** Sellers receive in-app/email notifications (`product_low_stock` at ≤ 5 units, `product_out_of_stock` at 0) when orders or inventory adjustments cross stock thresholds.
 
 **Frontend steps:**
 1. In the seller onboarding/KYC UI, display badges for `none`, `pending` ("Under Review"), `approved`, and `rejected` (showing `rejection_reason` and a resubmit form).
