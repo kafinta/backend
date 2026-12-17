@@ -444,6 +444,12 @@ class Product extends Model
 
     public function getOverallRatingAttribute()
     {
+        if (array_key_exists('overall_rating', $this->attributes)) {
+            return $this->attributes['overall_rating'] !== null
+                ? round((float) $this->attributes['overall_rating'], 2)
+                : null;
+        }
+
         $reviews = $this->reviews()->where('status', 'active')->whereNull('parent_review_id')->get();
         $averages = $reviews->map(function ($review) {
             $sum = $review->value_for_money + $review->true_to_description + $review->product_quality + $review->shipping;

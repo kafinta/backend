@@ -47,6 +47,9 @@ Dedicated public home-page product endpoints returning up to 10 active products 
         "seller_name": "Kafinta Studio",
         "category": "Sofas",
         "subcategory": "Sofas",
+        "active_reviews_count": 4,
+        "overall_rating": 4.75,
+        "sales_count": 12,
         "locations": [{ "id": 1, "name": "Living Room" }],
         "created_at": "2026-11-01T10:00:00.000000Z",
         "updated_at": "2026-11-01T10:00:00.000000Z"

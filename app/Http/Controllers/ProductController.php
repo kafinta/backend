@@ -77,7 +77,7 @@ class ProductController extends ImprovedController
                 'max_price'      => 'sometimes|numeric|min:0',
                 'is_featured'    => 'sometimes|boolean',
                 'seller_id'      => 'sometimes|integer|exists:users,id',
-                'sort_by'        => 'sometimes|in:name,price,created_at,updated_at,relevance',
+                'sort_by'        => 'sometimes|in:name,price,created_at,updated_at,relevance,top,trending',
                 'sort_direction' => 'sometimes|in:asc,desc',
                 'stock_status'   => 'sometimes|in:in_stock,out_of_stock',
                 'attributes'     => 'sometimes|array',
@@ -970,7 +970,16 @@ class ProductController extends ImprovedController
             $query->where('is_featured', true);
         }
 
-        return $query->with([
+        return $query->select('products.*')
+            ->addSelect([
+                'overall_rating' => \App\Models\Review::selectRaw(
+                    'ROUND(AVG((value_for_money + true_to_description + product_quality + shipping) / 4.0), 2)'
+                )
+                    ->whereColumn('product_id', 'products.id')
+                    ->where('status', 'active')
+                    ->whereNull('parent_review_id'),
+            ])
+            ->with([
                 'category',
                 'subcategory',
                 'images',
@@ -979,7 +988,7 @@ class ProductController extends ImprovedController
             ])
             ->withCount([
                 'orderItems as sales_count' => fn($q) => $q->whereHas('order', fn($q) => $q->where('status', '!=', 'cancelled')),
-                'reviews as review_count'   => fn($q) => $q->where('status', 'active')->whereNull('parent_review_id'),
+                'reviews as active_reviews_count' => fn($q) => $q->where('status', 'active')->whereNull('parent_review_id'),
             ])
             ->when($mode === 'trending', function ($q) use ($salesWindow) {
                 $q->withSum([

@@ -50,8 +50,17 @@ class ProductService
     public function searchProducts(array $filters, int $perPage = 15, bool $isDetailedView = false)
     {
         try {
-            // Start with a base query
-            $query = Product::query();
+            // Start with a base query and aggregate review/sales metadata in SQL
+            $query = Product::query()
+                ->select('products.*')
+                ->addSelect([
+                    'overall_rating' => \App\Models\Review::selectRaw(
+                        'ROUND(AVG((value_for_money + true_to_description + product_quality + shipping) / 4.0), 2)'
+                    )
+                        ->whereColumn('product_id', 'products.id')
+                        ->where('status', 'active')
+                        ->whereNull('parent_review_id'),
+                ]);
 
             // For index view, load minimal data plus images, locations, subcategory and seller info
             if (!$isDetailedView) {
@@ -67,15 +76,25 @@ class ProductService
                     'images' => function($query) {
                         $query->limit(3);
                     }
-                ])->withCount(['reviews as active_reviews_count' => function($query) {
-                    $query->where('status', 'active');
-                }]);
+                ])->withCount([
+                    'reviews as active_reviews_count' => function($query) {
+                        $query->where('status', 'active')->whereNull('parent_review_id');
+                    },
+                    'orderItems as sales_count' => function($query) {
+                        $query->whereHas('order', fn($oq) => $oq->where('status', '!=', 'cancelled'));
+                    },
+                ]);
             } else {
                 // For detailed view, load all relationships
                 $query->with(['subcategory.category', 'images', 'locations', 'attributeValues.attribute', 'user.seller'])
-                      ->withCount(['reviews as active_reviews_count' => function($query) {
-                          $query->where('status', 'active');
-                      }]);
+                      ->withCount([
+                          'reviews as active_reviews_count' => function($query) {
+                              $query->where('status', 'active')->whereNull('parent_review_id');
+                          },
+                          'orderItems as sales_count' => function($query) {
+                              $query->whereHas('order', fn($oq) => $oq->where('status', '!=', 'cancelled'));
+                          },
+                      ]);
             }
 
             // Apply filters
@@ -102,11 +121,13 @@ class ProductService
             }
 
             if (isset($filters['min_price']) && is_numeric($filters['min_price'])) {
-                $query->where('price', '>=', $filters['min_price']);
+                [$priceSql, $priceBindings] = $this->effectivePriceSql();
+                $query->whereRaw("CAST({$priceSql} AS DECIMAL(10,2)) >= CAST(? AS DECIMAL(10,2))", array_merge($priceBindings, [(float) $filters['min_price']]));
             }
 
             if (isset($filters['max_price']) && is_numeric($filters['max_price'])) {
-                $query->where('price', '<=', $filters['max_price']);
+                [$priceSql, $priceBindings] = $this->effectivePriceSql();
+                $query->whereRaw("CAST({$priceSql} AS DECIMAL(10,2)) <= CAST(? AS DECIMAL(10,2))", array_merge($priceBindings, [(float) $filters['max_price']]));
             }
 
             if (isset($filters['status']) && !empty($filters['status'])) {
@@ -195,9 +216,19 @@ class ProductService
             // Apply sorting
             $sortBy = $filters['sort_by'] ?? 'created_at';
             $sortDirection = $filters['sort_direction'] ?? 'desc';
+            $directionSql = strtolower($sortDirection) === 'asc' ? 'ASC' : 'DESC';
 
-            // Handle relevance sorting for keyword searches
-            if ($sortBy === 'relevance' && isset($filters['keyword']) && !empty($filters['keyword'])) {
+            if ($sortBy === 'trending') {
+                $salesWindow = now()->subDays(14);
+                $query->withSum([
+                    'orderItems as trending_score' => fn($sq) => $sq
+                        ->where('created_at', '>=', $salesWindow)
+                        ->whereHas('order', fn($oq) => $oq->where('status', '!=', 'cancelled')),
+                ], 'quantity');
+                $query->orderByRaw("COALESCE(trending_score, 0) {$directionSql}")->orderBy('created_at', 'desc');
+            } elseif ($sortBy === 'top') {
+                $query->orderBy('sales_count', $sortDirection)->orderBy('created_at', 'desc');
+            } elseif ($sortBy === 'relevance' && isset($filters['keyword']) && !empty($filters['keyword'])) {
                 $keyword = $filters['keyword'];
                 $query->orderByRaw("
                     CASE
@@ -1201,7 +1232,11 @@ class ProductService
             });
         }
 
-        $priceStats = $priceQuery->selectRaw('MIN(price) as min_price, MAX(price) as max_price')->first();
+        [$priceSql, $priceBindings] = $this->effectivePriceSql();
+        $priceStats = $priceQuery->selectRaw(
+            "MIN({$priceSql}) as min_price, MAX({$priceSql}) as max_price",
+            array_merge($priceBindings, $priceBindings)
+        )->first();
 
         $metadata['price_range'] = [
             'min' => (float) ($priceStats->min_price ?? 0),
@@ -1212,4 +1247,32 @@ class ProductService
     }
 
     // We've removed the automatic variant generation methods since we're using manual variant creation
+
+    /**
+     * Portable ANSI SQL expression for effective product price accounting for active discounts.
+     *
+     * @return array{0: string, 1: array}
+     */
+    private function effectivePriceSql(): array
+    {
+        $now = now()->format('Y-m-d H:i:s');
+
+        $sql = "(CASE
+            WHEN discount_type = 'percent'
+                 AND discount_value IS NOT NULL
+                 AND discount_value > 0
+                 AND (discount_start IS NULL OR discount_start <= ?)
+                 AND (discount_end IS NULL OR discount_end >= ?)
+            THEN (CASE WHEN price - (discount_value / 100.0) * price < 0 THEN 0 ELSE price - (discount_value / 100.0) * price END)
+            WHEN discount_type = 'fixed'
+                 AND discount_value IS NOT NULL
+                 AND discount_value > 0
+                 AND (discount_start IS NULL OR discount_start <= ?)
+                 AND (discount_end IS NULL OR discount_end >= ?)
+            THEN (CASE WHEN price - discount_value < 0 THEN 0 ELSE price - discount_value END)
+            ELSE price
+        END)";
+
+        return [$sql, [$now, $now, $now, $now]];
+    }
 }

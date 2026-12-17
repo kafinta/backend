@@ -120,12 +120,12 @@ GET /api/products?category_id=1&subcategory_id=1&location_id[]=1&search=chair&mi
 // - subcategory_id: Single ID or array (subcategory_id[])
 // - location_id: Room ID or array (location_id[])
 // - search / keyword: Search product name
-// - min_price, max_price: Price range
+// - min_price, max_price: Price range (accounts for active discounts)
 // - is_featured: boolean
 // - seller_id: Seller user ID
 // - stock_status: in_stock | out_of_stock
 // - attributes: attributes[attrId][]=valId or attributes[attrId][min]=&attributes[attrId][max]=
-// - sort_by: name | price | created_at | updated_at | relevance
+// - sort_by: name | price | created_at | updated_at | relevance | top | trending
 // - sort_direction: asc | desc
 // - per_page: Items per page (default: 15, max: 100)
 // - page: Page number

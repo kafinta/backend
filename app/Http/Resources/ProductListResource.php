@@ -44,7 +44,12 @@ class ProductListResource extends JsonResource
             'seller_name' => $sellerName,
             'category' => $this->when($this->relationLoaded('subcategory') && $this->subcategory, $this->subcategory->name),
             'subcategory' => $this->when($this->relationLoaded('subcategory') && $this->subcategory, $this->subcategory->name),
-            'active_reviews_count' => $this->when(isset($this->active_reviews_count), $this->active_reviews_count),
+            'active_reviews_count' => $this->when(isset($this->active_reviews_count), (int) $this->active_reviews_count),
+            'overall_rating' => $this->when(
+                array_key_exists('overall_rating', $this->resource->getAttributes()),
+                fn () => $this->overall_rating
+            ),
+            'sales_count' => $this->when(isset($this->sales_count), (int) $this->sales_count),
             // Rooms — lightweight (IDs + names only) to keep list payload small
             'locations' => $this->whenLoaded('locations', fn() =>
                 $this->locations->map(fn($l) => ['id' => $l->id, 'name' => $l->name])
