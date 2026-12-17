@@ -15,6 +15,7 @@ class Seller extends Model
         'id_type',
         'id_number',
         'id_document',
+        'id_documents',
         'kyc_status',
         'kyc_verified_at',
         'kyc_rejection_reason',
@@ -48,6 +49,7 @@ class Seller extends Model
     protected $casts = [
         'is_verified' => 'boolean',
         'agreement_accepted' => 'boolean',
+        'id_documents' => 'array',
         'rating' => 'decimal:2',
         'email_verified_at' => 'datetime',
         'phone_verified_at' => 'datetime',

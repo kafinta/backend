@@ -44,7 +44,7 @@ class SellerController extends ImprovedController
     {
         try {
             $validator = Validator::make($request->all(), [
-                'phone_number' => 'required|string',
+                'phone_number' => ['required', 'string', 'min:7', 'max:20', 'regex:/^\+?[0-9\s\-()]+$/'],
                 'verification_code' => 'required|string',
             ]);
 
@@ -160,12 +160,19 @@ class SellerController extends ImprovedController
                 return $this->respondWithError('ID document is required', 422);
             }
 
-            $validator = Validator::make($cleanedData, [
+            $isMultiUpload = is_array($request->file('id_document'));
+            $rules = [
                 'id_type' => 'required|string|max:255',
                 'id_number' => 'nullable|string',
-                'id_document' => 'sometimes|array|min:1|max:2',
-                'id_document.*' => 'file|mimes:jpeg,png,jpg,pdf|max:2048',
-            ]);
+            ];
+            if ($isMultiUpload) {
+                $rules['id_document'] = 'required|array|min:1|max:2';
+                $rules['id_document.*'] = 'file|mimes:jpeg,png,jpg,pdf|max:2048';
+            } else {
+                $rules['id_document'] = 'required|file|mimes:jpeg,png,jpg,pdf|max:2048';
+            }
+
+            $validator = Validator::make($cleanedData, $rules);
 
             if ($validator->fails()) {
                 return $this->respondWithError($validator->errors()->first(), 422);
@@ -207,6 +214,7 @@ class SellerController extends ImprovedController
             $seller->id_type = $cleanedData['id_type'];
             $seller->id_number = $cleanedData['id_number'] ?? null;
             $seller->id_document = $primaryDocumentPath;
+            $seller->id_documents = $documentPaths;
 
             // Set status to pending — admin must approve before kyc_verified_at is set
             $seller->kyc_status = 'pending';
@@ -549,7 +557,7 @@ class SellerController extends ImprovedController
         }
     }
 
-    public function downloadDocument(Seller $seller)
+    public function downloadDocument(Request $request, Seller $seller)
     {
         try {
             // Check if user has permission to download document
@@ -557,13 +565,20 @@ class SellerController extends ImprovedController
                 return $this->respondWithError('Unauthorized access', 403);
             }
 
+            $documents = is_array($seller->id_documents) && !empty($seller->id_documents)
+                ? array_values($seller->id_documents)
+                : ($seller->id_document ? [$seller->id_document] : []);
+
+            $index = max(0, (int) $request->query('index', 0));
+            $selectedDoc = $documents[$index] ?? null;
+
             // Check if document exists
-            if (!$seller->id_document) {
+            if (!$selectedDoc) {
                 return $this->respondWithError('No document found', 404);
             }
 
             // Identity documents are stored on the private disk; tolerate legacy /storage/ paths
-            $path = ltrim(str_replace('/storage/', '', $seller->id_document), '/');
+            $path = ltrim(str_replace('/storage/', '', $selectedDoc), '/');
 
             if (!Storage::disk('local')->exists($path)) {
                 return $this->respondWithError('Document file not found', 404);
