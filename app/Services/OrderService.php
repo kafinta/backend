@@ -279,4 +279,37 @@ class OrderService
 
         return $this->cancelOrder($order->id);
     }
+
+    /**
+     * Cancel and restock pending unpaid orders older than the configured expiry window.
+     */
+    public function expireUnpaidOrders(?int $minutes = null): int
+    {
+        $expiryMinutes = $minutes ?? (int) config('checkout.unpaid_order_expiry_minutes', 30);
+        if ($expiryMinutes <= 0) {
+            return 0;
+        }
+
+        $cutoff = now()->subMinutes($expiryMinutes);
+        $expiredOrders = Order::where('status', 'pending')
+            ->whereNull('paid_at')
+            ->where('created_at', '<=', $cutoff)
+            ->get();
+
+        $cancelledCount = 0;
+        foreach ($expiredOrders as $order) {
+            try {
+                $this->cancelOrder($order->id);
+                $cancelledCount++;
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to expire unpaid order', [
+                    'order_id' => $order->id,
+                    'order_number' => $order->order_number,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $cancelledCount;
+    }
 }

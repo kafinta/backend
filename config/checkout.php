@@ -34,4 +34,5 @@ return [
 
     'refund_window_hours' => (int) env('CHECKOUT_REFUND_WINDOW_HOURS', 24),
     'platform_fee_rate' => (float) env('CHECKOUT_PLATFORM_FEE_RATE', 0.10),
+    'unpaid_order_expiry_minutes' => (int) env('CHECKOUT_UNPAID_ORDER_EXPIRY_MINUTES', 30),
 ];

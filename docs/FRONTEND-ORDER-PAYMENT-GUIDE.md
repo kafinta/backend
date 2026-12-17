@@ -181,7 +181,7 @@ POST /api/orders/{order_number}/cancel
 POST /api/orders/{order_number}/refund
 ```
 
-Only pending unpaid orders can be cancelled directly (restoring reserved stock). For paid orders within the refund window (`CHECKOUT_REFUND_WINDOW_HOURS`, default 24h), buyers can submit `POST /api/orders/{order_number}/refund` with `{ "reason": "..." }`, and admins approve/reject via `/api/admin/refunds/{id}/approve|reject`.
+Only pending unpaid orders can be cancelled directly (restoring reserved stock). Abandoned pending unpaid orders are also automatically cancelled and restocked after `CHECKOUT_UNPAID_ORDER_EXPIRY_MINUTES` (default `30` minutes) via the scheduled `orders:expire-unpaid` command. For paid orders within the refund window (`CHECKOUT_REFUND_WINDOW_HOURS`, default 24h), buyers can submit `POST /api/orders/{order_number}/refund` with `{ "reason": "..." }`, and admins approve/reject via `/api/admin/refunds/{id}/approve|reject`.
 
 Customer order statuses are normally:
 
