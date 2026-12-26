@@ -64,8 +64,13 @@ CACHE_DRIVER=file
 ```env
 FRONTEND_URL=http://localhost:3000
 ADMIN_URL=http://localhost:3001
+# Optional comma-separated overrides when multiple origins or preview patterns are needed:
+# CORS_ALLOWED_ORIGINS=https://your-frontend.example.com,https://your-admin.example.com
+# CORS_ALLOWED_ORIGIN_PATTERNS=^https://.*\\.vercel\\.app$
 ```
 
+`config/cors.php` automatically allows normalized origins from `FRONTEND_URL`,
+`ADMIN_URL`, and `APP_URL` unless `CORS_ALLOWED_ORIGINS` is explicitly set.
 Paystack uses `FRONTEND_URL` for its return redirect by default. Set
 `PAYSTACK_FRONTEND_URL` only to override that destination.
 
