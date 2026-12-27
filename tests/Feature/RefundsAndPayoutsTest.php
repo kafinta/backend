@@ -61,6 +61,7 @@ class RefundsAndPayoutsTest extends TestCase
             'bank_account_name' => 'Woodcraft Ltd',
             'payment_method' => 'bank_transfer',
         ]);
+        $seller->forceFill(['phone_verified_at' => now()])->save();
 
         $cat = Category::create(['name' => 'Furniture', 'slug' => 'furniture']);
         $sub = Subcategory::create(['name' => 'Chairs', 'slug' => 'chairs', 'category_id' => $cat->id]);

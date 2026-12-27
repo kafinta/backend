@@ -301,13 +301,20 @@ New endpoints (require `auth:sanctum`):
 - `POST /api/seller/update-payment-info` with `{ bank_name, bank_code, bank_account_number, bank_account_name?, verify_with_paystack? }`:
   - If `bank_account_name` is omitted (or `verify_with_paystack: true`), the backend resolves and stores the verified account name from Paystack automatically.
 
-### `is_verified` & KYC Payout Gating
-- Completing onboarding grants the `seller` role so the user can create and manage products, but leaves `is_verified: false` until an admin approves their KYC submission (`POST /api/admin/kyc/{seller}/approve`).
-- `POST /api/seller/payouts` now requires KYC approval (`kyc_status === "approved"`), returning `422` (`"Complete and verify your KYC before requesting a payout."`) otherwise.
-- `GET /api/seller/progress` includes top-level `onboarding_completed`, `is_verified`, and `payout_eligible` booleans.
+### `is_verified`, Phone OTP & Payout Gating (Option C)
+- Completing onboarding (`email_verified` + Business Profile + Seller Agreement) grants the `seller` role so the user can create and manage products without being blocked by SMS OTP.
+- **Phone OTP verification:**
+  - `POST /api/seller/send-phone-otp` (`{ phone_number? }`, throttled `3 req / 5 min`) sends a 6-digit OTP via `SMS_DRIVER` (`log` in local/staging — written to `storage/logs/laravel.log`; `termii` in production) and returns `{ phone_number, expires_at, driver }`.
+  - `POST /api/seller/verify-phone` (`{ phone_number, verification_code }`, throttled `10 req / 5 min`) verifies the 6-digit code (max 5 failed attempts). Updating `phone_number` later resets `phone_verified_at` until the new number is verified.
+- **High-risk action gates:**
+  - `POST /api/seller/update-payment-info` requires `phone_verified_at` (`422` otherwise).
+  - `POST /api/seller/payouts` requires **both** `phone_verified_at` and KYC approval (`kyc_status === "approved"`), returning `422` otherwise.
+- `is_verified` stays `false` until an admin approves KYC (`POST /api/admin/kyc/{seller}/approve`).
+- `GET /api/seller/progress` includes top-level `onboarding_completed`, `is_verified`, `phone_verified`, `kyc_approved`, and `payout_eligible` booleans (with `phone_verification` under `optional_steps`).
 
 **Frontend steps:**
 1. Populate the category `<select>` from `GET /api/categories` and submit `business_category_id` alongside `city`, `state`, `years_in_business`, and `agreement_accepted` to `POST /api/seller/onboard`.
 2. Render field-level form errors from `error.data.errors` instead of reading only `error.data.message`.
-3. Replace free-text bank inputs with `GET /api/seller/banks` + live `POST /api/seller/resolve-bank` lookup when 10 digits are entered, and remove PayPal UI options.
-4. Show a KYC verification prompt on the seller payouts/withdrawals screen whenever `payout_eligible === false`.
+3. Add a two-step Phone OTP flow (`POST /api/seller/send-phone-otp` → `POST /api/seller/verify-phone`) in Seller Settings / before Payout Bank Setup.
+4. Replace free-text bank inputs with `GET /api/seller/banks` + live `POST /api/seller/resolve-bank` lookup when 10 digits are entered, and remove PayPal UI options.
+5. Show phone OTP / KYC verification prompts on the seller payouts/withdrawals screen whenever `payout_eligible === false`.

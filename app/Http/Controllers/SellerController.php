@@ -9,12 +9,14 @@ use App\Models\Seller;
 use App\Services\FileService;
 use App\Services\EmailService;
 use App\Services\PaystackPaymentService;
+use App\Services\SmsOtpService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
 
 /**
  * Controller for handling seller registration and management
@@ -27,16 +29,19 @@ class SellerController extends ImprovedController
     protected $fileService;
     protected $emailService;
     protected $paystackPaymentService;
+    protected $smsOtpService;
 
     public function __construct(
         FileService $fileService,
         EmailService $emailService,
-        PaystackPaymentService $paystackPaymentService
+        PaystackPaymentService $paystackPaymentService,
+        SmsOtpService $smsOtpService
     ) {
         $this->middleware(['auth:sanctum']);
         $this->fileService = $fileService;
         $this->emailService = $emailService;
         $this->paystackPaymentService = $paystackPaymentService;
+        $this->smsOtpService = $smsOtpService;
     }
 
     /**
@@ -120,7 +125,49 @@ class SellerController extends ImprovedController
 
 
     /**
-     * Verify seller's phone number
+     * Dispatch an SMS verification OTP to the seller's phone number.
+     *
+     * @param Request $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function sendPhoneOtp(Request $request)
+    {
+        try {
+            $validator = Validator::make($request->all(), [
+                'phone_number' => ['nullable', 'string', 'min:7', 'max:20', 'regex:/^\+?[0-9\s\-()]+$/'],
+            ]);
+
+            if ($validator->fails()) {
+                return $this->respondWithValidationError($validator->errors(), 422);
+            }
+
+            $user = auth()->user();
+            $seller = $this->getOrCreateSeller($user->id);
+            $phone = trim((string) ($request->input('phone_number') ?: $seller->phone_number ?: $user->phone_number));
+
+            if ($phone === '') {
+                return $this->respondWithValidationError([
+                    'phone_number' => ['A phone number is required to send a verification code.'],
+                ], 422);
+            }
+
+            $dispatch = $this->smsOtpService->sendOtp($user, $phone);
+
+            return $this->respondWithSuccess('Verification code sent successfully', 200, $dispatch);
+        } catch (InvalidArgumentException $e) {
+            return $this->respondWithError($e->getMessage(), 422);
+        } catch (\Throwable $e) {
+            Log::error('SMS OTP dispatch error', [
+                'error' => $e->getMessage(),
+                'user_id' => auth()->id(),
+            ]);
+
+            return $this->respondWithError('Unable to send verification code: ' . $e->getMessage(), 502);
+        }
+    }
+
+    /**
+     * Verify seller's phone number using an SMS OTP code.
      *
      * @param Request $request
      * @return \Illuminate\Http\JsonResponse
@@ -130,31 +177,30 @@ class SellerController extends ImprovedController
         try {
             $validator = Validator::make($request->all(), [
                 'phone_number' => ['required', 'string', 'min:7', 'max:20', 'regex:/^\+?[0-9\s\-()]+$/'],
-                'verification_code' => 'required|string',
+                'verification_code' => 'required|string|digits:6',
             ]);
 
             if ($validator->fails()) {
                 return $this->respondWithValidationError($validator->errors(), 422);
             }
 
-            // Get or create seller record
-            $seller = $this->getOrCreateSeller(auth()->id());
+            $user = auth()->user();
+            $seller = $this->getOrCreateSeller($user->id);
 
-            // In a real implementation, you would verify the code against a previously sent SMS
-            // For now, we'll just assume the verification is successful if the code is "123456"
-            if ($request->verification_code !== "123456") {
-                return $this->respondWithError('Invalid verification code', 422);
-            }
+            $verifiedPhone = $this->smsOtpService->verifyOtp(
+                $user,
+                $request->phone_number,
+                $request->verification_code
+            );
 
             // Update seller's phone number
-            $seller->phone_number = $request->phone_number;
+            $seller->phone_number = $verifiedPhone;
             $seller->phone_verified_at = now();
             $seller->save();
 
             // Update user's phone number if needed
-            $user = auth()->user();
-            if ($user->phone_number !== $request->phone_number) {
-                $user->phone_number = $request->phone_number;
+            if ($user->phone_number !== $verifiedPhone) {
+                $user->phone_number = $verifiedPhone;
                 $user->save();
             }
 
@@ -162,6 +208,8 @@ class SellerController extends ImprovedController
                 'seller' => $seller,
                 'phone_verified_at' => $seller->phone_verified_at
             ]);
+        } catch (InvalidArgumentException $e) {
+            return $this->respondWithError($e->getMessage(), 422);
         } catch (\Exception $e) {
             Log::error('Phone verification error', [
                 'error' => $e->getMessage(),
@@ -252,10 +300,14 @@ class SellerController extends ImprovedController
         $seller->business_website = $request->business_website;
 
         if ($request->filled('phone_number')) {
-            $phone = $request->phone_number;
-            $seller->phone_number = $phone;
-            if ($user && $user->phone_number !== $phone) {
-                $user->phone_number = $phone;
+            $normalizedNewPhone = $this->smsOtpService->normalizePhone($request->phone_number);
+            $normalizedExisting = $this->smsOtpService->normalizePhone((string) $seller->phone_number);
+            if ($normalizedExisting !== '' && $normalizedNewPhone !== $normalizedExisting) {
+                $seller->phone_verified_at = null;
+            }
+            $seller->phone_number = $normalizedNewPhone;
+            if ($user && $user->phone_number !== $normalizedNewPhone) {
+                $user->phone_number = $normalizedNewPhone;
                 $user->save();
             }
         }
@@ -505,6 +557,15 @@ class SellerController extends ImprovedController
                 return $this->respondWithValidationError($validator->errors(), 422);
             }
 
+            // Get or create seller record
+            $seller = $this->getOrCreateSeller(auth()->id());
+            if (!$seller->phone_verified_at) {
+                return $this->respondWithError(
+                    'Verify your phone number via SMS OTP before saving bank payout details.',
+                    422
+                );
+            }
+
             $bankCode = trim((string) $request->input('bank_code', $request->input('bank_routing_number')));
             $accountNumber = trim((string) $request->input('bank_account_number'));
             $accountName = trim((string) $request->input('bank_account_name', ''));
@@ -519,9 +580,6 @@ class SellerController extends ImprovedController
                     ], 422);
                 }
             }
-
-            // Get or create seller record
-            $seller = $this->getOrCreateSeller(auth()->id());
 
             // Store Nigerian bank transfer payout details
             $seller->payment_method = 'bank_transfer';
@@ -613,6 +671,9 @@ class SellerController extends ImprovedController
         $user->roles()->syncWithoutDetaching([$sellerRole->id]);
 
         $pendingOptionalSteps = [];
+        if (!$seller->phone_verified_at) {
+            $pendingOptionalSteps[] = 'phone verification';
+        }
         if ($seller->kyc_status !== 'approved' && !$seller->kyc_verified_at) {
             $pendingOptionalSteps[] = 'KYC verification';
         }
@@ -631,9 +692,6 @@ class SellerController extends ImprovedController
         $missing = [];
         if (!$user->email_verified_at) {
             $missing[] = $lowercase ? 'email verification' : 'Email verification';
-        }
-        if (!$seller->phone_verified_at) {
-            $missing[] = $lowercase ? 'phone verification' : 'Phone verification';
         }
         if (!$seller->profile_completed_at || (!$seller->business_category_id && !$seller->business_category)) {
             $missing[] = $lowercase ? 'business profile' : 'Business profile';
@@ -668,14 +726,6 @@ class SellerController extends ImprovedController
                     'estimated_time' => '2 minutes'
                 ],
                 [
-                    'id' => 'phone_verification',
-                    'name' => 'Phone Verification',
-                    'completed' => $seller->phone_verified_at ? true : false,
-                    'required' => true,
-                    'benefit' => 'Build trust with customers and enable SMS notifications',
-                    'estimated_time' => '3 minutes'
-                ],
-                [
                     'id' => 'profile_completion',
                     'name' => 'Business Profile',
                     'completed' => ($seller->profile_completed_at && ($seller->business_category_id || $seller->business_category)) ? true : false,
@@ -694,6 +744,14 @@ class SellerController extends ImprovedController
             ];
 
             $optionalSteps = [
+                [
+                    'id' => 'phone_verification',
+                    'name' => 'Phone Verification',
+                    'completed' => $seller->phone_verified_at ? true : false,
+                    'required' => false,
+                    'benefit' => 'Confirm phone ownership via SMS OTP to unlock bank payout setup and withdrawals',
+                    'estimated_time' => '2 minutes'
+                ],
                 [
                     'id' => 'kyc_verification',
                     'name' => 'KYC Verification',
@@ -737,11 +795,16 @@ class SellerController extends ImprovedController
             $totalCompleted = $requiredCompleted + $optionalCompleted;
             $totalSteps = count($requiredSteps) + count($optionalSteps);
 
+            $phoneVerified = $seller->phone_verified_at !== null;
+            $kycApproved = ($seller->kyc_status === 'approved' || $seller->kyc_verified_at !== null);
+
             return $this->respondWithSuccess('Onboarding progress retrieved', 200, [
                 'can_complete' => $canComplete,
                 'onboarding_completed' => $seller->onboarding_completed_at !== null,
                 'is_verified' => (bool) $seller->is_verified,
-                'payout_eligible' => ($seller->kyc_status === 'approved' || $seller->kyc_verified_at !== null),
+                'phone_verified' => $phoneVerified,
+                'kyc_approved' => $kycApproved,
+                'payout_eligible' => $phoneVerified && $kycApproved,
                 'required_steps' => $requiredSteps,
                 'optional_steps' => $optionalSteps,
                 'missing_required_steps' => $missingRequiredSteps,
@@ -869,7 +932,6 @@ class SellerController extends ImprovedController
     protected function areRequiredStepsCompleted(Seller $seller, $user): bool
     {
         return $user->email_verified_at &&
-               $seller->phone_verified_at &&
                $seller->profile_completed_at &&
                ($seller->business_category_id || $seller->business_category) &&
                $seller->agreement_completed_at;

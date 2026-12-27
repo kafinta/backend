@@ -74,6 +74,17 @@ ADMIN_URL=http://localhost:3001
 Paystack uses `FRONTEND_URL` for its return redirect by default. Set
 `PAYSTACK_FRONTEND_URL` only to override that destination.
 
+### SMS OTP Configuration (`ONB-01`)
+```env
+SMS_DRIVER=log
+# For production SMS delivery via Termii:
+# SMS_DRIVER=termii
+# TERMII_API_KEY=your_termii_api_key
+# TERMII_SENDER_ID=Kafinta
+# TERMII_CHANNEL=dnd
+```
+Use `SMS_DRIVER=log` during local development and staging to log 6-digit OTPs to `storage/logs/laravel.log` without external SMS charges. Set `SMS_DRIVER=termii` and `TERMII_API_KEY` in production.
+
 ## Development Setup
 
 ### 1. Clone and Install

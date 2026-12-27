@@ -52,5 +52,13 @@ class RouteServiceProvider extends ServiceProvider
         RateLimiter::for('api', function (Request $request) {
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
+
+        RateLimiter::for('sms-otp-send', function (Request $request) {
+            return Limit::perMinute(3, 5)->by('sms-otp-send|' . ($request->user()?->id ?: $request->ip()));
+        });
+
+        RateLimiter::for('sms-otp-verify', function (Request $request) {
+            return Limit::perMinute(10, 5)->by('sms-otp-verify|' . ($request->user()?->id ?: $request->ip()));
+        });
     }
 }

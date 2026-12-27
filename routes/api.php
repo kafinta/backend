@@ -314,7 +314,8 @@ Route::middleware(['auth:sanctum,web'])->group(function () {
     // New Seller Verification Routes - Step by Step Approach
     Route::prefix('seller')->middleware('auth:sanctum')->group(function () {
         Route::post('/onboard', [SellerController::class, 'onboard'])->name('seller.onboard');
-        Route::post('/verify-phone', [SellerController::class, 'verifyPhone'])->name('seller.verify-phone');
+        Route::post('/send-phone-otp', [SellerController::class, 'sendPhoneOtp'])->middleware('throttle:sms-otp-send')->name('seller.send-phone-otp');
+        Route::post('/verify-phone', [SellerController::class, 'verifyPhone'])->middleware('throttle:sms-otp-verify')->name('seller.verify-phone');
         Route::post('/update-profile', [SellerController::class, 'updateProfile'])->name('seller.update-profile');
         Route::post('/verify-kyc', [SellerController::class, 'verifyKYC'])->name('seller.verify-kyc');
         Route::post('/accept-agreement', [SellerController::class, 'acceptAgreement'])->name('seller.accept-agreement');

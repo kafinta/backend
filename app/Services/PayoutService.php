@@ -79,6 +79,10 @@ class PayoutService
         return DB::transaction(function () use ($seller, $requestedAmount) {
             $lockedSeller = Seller::whereKey($seller->id)->lockForUpdate()->firstOrFail();
 
+            if ($lockedSeller->phone_verified_at === null) {
+                throw new InvalidArgumentException('Verify your phone number via SMS OTP before requesting a payout.');
+            }
+
             if ($lockedSeller->kyc_status !== 'approved' && $lockedSeller->kyc_verified_at === null) {
                 throw new InvalidArgumentException('Complete and verify your KYC before requesting a payout.');
             }

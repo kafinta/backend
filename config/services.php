@@ -68,4 +68,16 @@ return [
         'frontend_url' => env('PAYSTACK_FRONTEND_URL', env('FRONTEND_URL', 'http://localhost:3000')),
     ],
 
+    'sms' => [
+        'driver' => env('SMS_DRIVER', 'log'),
+        'otp_ttl_minutes' => (int) env('SMS_OTP_TTL_MINUTES', 10),
+        'max_attempts' => (int) env('SMS_OTP_MAX_ATTEMPTS', 5),
+        'termii' => [
+            'api_key' => env('TERMII_API_KEY'),
+            'sender_id' => env('TERMII_SENDER_ID', 'Kafinta'),
+            'base_url' => env('TERMII_BASE_URL', 'https://api.ng.termii.com'),
+            'channel' => env('TERMII_CHANNEL', 'dnd'),
+        ],
+    ],
+
 ];
