@@ -1,91 +1,80 @@
-# Kafinta Documentation
+# Kafinta API Documentation
 
-## 🚀 Quick Start for Frontend Developers
+Canonical backend-to-frontend contract for the Kafinta marketplace API (Laravel + Sanctum backend hosted on Render, Nuxt SPA hosted on Vercel).
 
-**👉 Start here: [Frontend Integration Guide](FRONTEND-GUIDE.md)**
+Each domain system owns one specification file under `docs/systems/` so frontend and backend changes stay aligned in one place.
 
-This is your main resource for building the Nuxt.js frontend. It contains:
-- Complete API documentation with examples
-- Authentication setup and flows
-- Product discovery and cart management
-- Nuxt.js implementation examples
-- Security best practices
+---
 
-## 📚 Additional Documentation
+## System Index
 
-### For Frontend Development
-- **[Frontend Guide](FRONTEND-GUIDE.md)** - Complete frontend integration guide ⭐
-- **[API Quick Reference](API-QUICK-REFERENCE.md)** - Essential API endpoints cheat sheet 🚀
-- **[API Reference](frontend-api-guide.md)** - Detailed API endpoint documentation
-- **[Environment Setup](environment-setup.md)** - Development and production setup
+| System | Document | Scope |
+|---|---|---|
+| **Auth & Account** | [systems/auth.md](systems/auth.md) | Signup, login, logout, Sanctum sessions, CSRF, email verification, password reset, 2FA challenge, Google OAuth, profile |
+| **Sellers, KYC & Payouts** | [systems/sellers.md](systems/sellers.md) | Seller onboarding (`/onboard` & step endpoints), SMS OTP (`send-phone-otp`), Paystack bank lookup/resolve, KYC & admin review, earnings & payouts |
+| **Catalogue & Taxonomy** | [systems/catalogue.md](systems/catalogue.md) | Categories, subcategories, rooms (`locations`), attributes, subcategory attribute schemas (`is_required`, `is_filterable`) |
+| **Products, Variants & Inventory** | [systems/products.md](systems/products.md) | Public discovery/filtering/ranking, product creation wizard, variants & variant images, discounts, inventory stock & alerts |
+| **Cart & Checkout** | [systems/cart-checkout.md](systems/cart-checkout.md) | Guest/authenticated cart, stock availability metadata, guest transfer, shipping methods & thresholds, totals, order placement |
+| **Orders, Payments & Refunds** | [systems/orders-payments.md](systems/orders-payments.md) | Buyer orders, seller fulfillment (`/api/seller/orders`), Paystack initialize/verify/callback/webhook, unpaid expiry, refunds |
+| **Reviews & Moderation** | [systems/reviews.md](systems/reviews.md) | Product reviews, `verified_purchase`, helpful voting, seller/admin replies, flagging & moderation |
+| **Notifications & Email** | [systems/notifications-email.md](systems/notifications-email.md) | In-app notifications (`/api/notifications/*`), preferences, notification types, email queue & Brevo transport |
 
-### For Backend Development
-- **[Email Queue System](systems/email-queue.md)** - Email system with queue reliability
-- **[Seeder Images](systems/seeder-images.md)** - Image management for seeders
+### Project Tracking & Operations
+- **[STATUS.md](STATUS.md)** — Completed work, deferred decisions, and deployment/launch checklist.
+- **[DEPLOYMENT.md](DEPLOYMENT.md)** — Environment variables, Vercel proxy + Render Sanctum/CORS configuration, queue worker, scheduler cron, Paystack, and SMS setup.
 
-## 🎯 Clean Documentation Structure
+---
 
-The documentation has been streamlined for frontend development:
+## Global API Conventions
 
-```
-docs/
-├── README.md                    # This file - start here
-├── FRONTEND-GUIDE.md           # 🚀 Complete frontend integration guide
-├── API-QUICK-REFERENCE.md      # ⚡ Essential endpoints cheat sheet
-├── PRODUCTION-CHECKLIST.md     # 🔒 Deployment and security checklist
-├── frontend-api-guide.md       # 📖 Detailed API documentation
-├── environment-setup.md        # ⚙️ Environment configuration
-└── systems/                    # Backend-specific docs (minimal)
-    ├── email-queue.md          # Email system details
-    └── seeder-images.md        # Image seeding system
-```
+### Base URL & Proxy Setup
+- Production API prefix: `/api/...` (proxied alongside `/sanctum/*` through Vercel `vercel.json` rewrites so browser cookies remain first-party/same-origin).
+- Browser `fetch` / Nuxt `$fetch` requests must include:
+  - `credentials: 'include'`
+  - `Accept: application/json`
+  - `X-Requested-With: XMLHttpRequest`
+- Before stateful cookie mutations (`POST`, `PUT`, `PATCH`, `DELETE`), fetch CSRF cookie once via `GET /sanctum/csrf-cookie`.
 
-## ✨ Why This Structure?
+### Roles & Guards
+- Auth middleware on protected routes accepts `auth:sanctum` (and `auth:sanctum,web` on user/product/order routes).
+- Role middleware (`role:customer`, `role:seller`, `role:admin`, `role:seller|admin`) checks `users` ↔ `roles` slugs (`customer`, `seller`, `admin`).
 
-**Frontend-First Approach:**
-- All essential information is in the main docs directory
-- No need to navigate through complex folder structures
-- Quick access to the most important guides
-- Reduced cognitive load for frontend developers
+### Standard Response Envelopes
 
-**Consolidated Information:**
-- Authentication, products, cart, and orders are all covered in the Frontend Guide
-- API endpoints are consolidated in the Quick Reference
-- Production deployment is covered in one comprehensive checklist
-
-## 🧪 API Testing
-
-### Quick Test with Postman
-1. **Import the API endpoints** from the Quick Reference
-2. **Set base URL**: `http://localhost:8000/api`
-3. **Enable cookies** in Postman settings
-4. **Test authentication flow**:
-   - Register: `POST /user/signup`
-   - Login: `POST /user/login`
-   - Get profile: `GET /user/profile`
-
-### Essential Headers
-```
-Content-Type: application/json
-Accept: application/json
-X-Requested-With: XMLHttpRequest
+**Success (`200` / `201`):**
+```json
+{
+  "success": true,
+  "status": "success",
+  "status_code": 200,
+  "message": "Action succeeded",
+  "data": {}
+}
 ```
 
-### Cookie-Based Authentication
-- Cookies are automatically managed by Postman
-- No need to manually handle tokens
-- Just ensure cookies are enabled
+**Error (`4xx` / `5xx`):**
+```json
+{
+  "success": false,
+  "status": "fail",
+  "status_code": 422,
+  "message": "Human-readable error summary",
+  "data": {}
+}
+```
+*(Note: `data` is omitted when empty; cart stock errors populate `data.available_stock` and 2FA errors populate `data.attempts_remaining`.)*
 
-## 🚀 Getting Started
-
-1. **Read the [Frontend Guide](FRONTEND-GUIDE.md)** - Complete integration guide
-2. **Use [API Quick Reference](API-QUICK-REFERENCE.md)** - For endpoint lookup
-3. **Check [Environment Setup](environment-setup.md)** - For configuration
-4. **Review [Production Checklist](PRODUCTION-CHECKLIST.md)** - Before deployment
-
-## 💡 Need Help?
-
-- **Frontend Integration**: See [FRONTEND-GUIDE.md](FRONTEND-GUIDE.md)
-- **API Endpoints**: See [API-QUICK-REFERENCE.md](API-QUICK-REFERENCE.md)
-- **Environment Setup**: See [environment-setup.md](environment-setup.md)
-- **Production Deployment**: See [PRODUCTION-CHECKLIST.md](PRODUCTION-CHECKLIST.md)
+**Structured Field Validation (`422`):**
+Used by auth (`UserController`), seller onboarding (`SellerController`), and form endpoints using `respondWithValidationError`:
+```json
+{
+  "success": false,
+  "status": "fail",
+  "status_code": 422,
+  "message": "Validation failed",
+  "errors": {
+    "email": ["The email field must be a valid email address."]
+  }
+}
+```
+*(Some endpoints using Laravel's default `$request->validate()` or `respondWithError($validator->errors(), 422)` may return `errors` directly or inside `message`; frontend helpers should inspect `error.data.errors ?? error.data.message`.)*
