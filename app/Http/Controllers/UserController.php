@@ -66,8 +66,8 @@ class UserController extends ImprovedController
             );
             DB::commit();
             request()->session()->regenerate();
-            // Persistent login: always remember on signup
-            Auth::guard('web')->login($user, true); // Persistent login (remember me)
+            // Keep newly registered users logged in for a normal session without persistent remember-me
+            Auth::guard('web')->login($user, false);
             $response = $this->respondWithSuccess("Account Created Successfully", 200, [
                 'user' => new UserAccountResource($user),
                 'email_verification_required' => true,
