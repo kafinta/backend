@@ -79,6 +79,10 @@ class PayoutService
         return DB::transaction(function () use ($seller, $requestedAmount) {
             $lockedSeller = Seller::whereKey($seller->id)->lockForUpdate()->firstOrFail();
 
+            if ($lockedSeller->kyc_status !== 'approved' && $lockedSeller->kyc_verified_at === null) {
+                throw new InvalidArgumentException('Complete and verify your KYC before requesting a payout.');
+            }
+
             $bankCode = $lockedSeller->bank_code ?: $lockedSeller->bank_routing_number;
             if (empty($lockedSeller->bank_account_number) || empty($bankCode)) {
                 throw new InvalidArgumentException('Complete your bank payout details before requesting a withdrawal.');

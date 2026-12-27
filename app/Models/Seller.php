@@ -11,6 +11,8 @@ class Seller extends Model
         'business_name',
         'business_description',
         'business_address',
+        'city',
+        'state',
         'phone_number',
         'id_type',
         'id_number',

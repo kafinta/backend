@@ -251,3 +251,63 @@ The `kyc_verification` item inside `data.optional_steps` now includes `status` a
 - Public reads (`GET`) remain open on `/api/categories`, `/api/locations`, `/api/subcategories`, `/api/attributes`, `/api/attributes/{id}/values`.
 - All write verbs (`POST`, `PUT`, `PATCH`, `DELETE`) on those resources and `POST /api/attributes/subcategory/{id}/attach` require `auth:sanctum` + `role:admin`.
 - Subcategory filter flags (`is_filterable`) are enabled for seeded attributes (`2026_12_04_000001_enable_filters_for_seeded_subcategory_attributes`).
+
+---
+
+## 12. Streamlined "Become a Seller" Onboarding, Bank Verification & Payout Gating
+
+### Consolidated Onboarding (`POST /api/seller/onboard`)
+Instead of calling `/update-profile`, `/accept-agreement`, and `/complete-onboarding` separately, the frontend can now submit business profile and agreement acceptance in a single request (`POST /api/seller/onboard`):
+
+```json
+{
+  "business_name": "Kafinta Craft",
+  "business_description": "Handcrafted dining & living furniture",
+  "business_address": "12 Admiralty Way",
+  "city": "Lekki",
+  "state": "Lagos",
+  "business_category_id": 1,
+  "years_in_business": 4,
+  "business_website": "https://kafintacraft.ng",
+  "phone_number": "+2348012345678",
+  "agreement_accepted": true,
+  "agreement_version": "1.0"
+}
+```
+- `city`, `state`, `years_in_business`, and optional `phone_number` are also supported on `POST /api/seller/update-profile`.
+- **Category validation:** `business_category_id` (canonical ID from `GET /api/categories`) or a matching category name/slug in `business_category` is required; arbitrary category text returns `422`.
+- **Auto-completion:** If email and phone are already verified, `POST /api/seller/onboard` automatically assigns the `seller` role and sets `onboarding_completed: true`. Otherwise it still saves the profile & agreement (`200`) and returns `onboarding_completed: false` with `missing_required_steps` so user input is never lost.
+
+### Field-Keyed Validation Errors
+All validation failures across `/api/seller/*` (`onboard`, `verify-phone`, `update-profile`, `verify-kyc`, `accept-agreement`, `resolve-bank`, `update-payment-info`, `update-social-media`, `admin/kyc/*/reject`) now use Laravel's structured `errors` format (`respondWithValidationError`):
+```json
+{
+  "success": false,
+  "status": "fail",
+  "status_code": 422,
+  "message": "Validation failed",
+  "errors": {
+    "business_name": ["The business name field is required."]
+  }
+}
+```
+
+### Paystack Bank Lookup & NGN-Only Payout Setup
+PayPal has been removed from `/api/seller/update-payment-info` (returns `422` if `payment_method` is not `bank_transfer`; `payment_method` now defaults to `bank_transfer` when omitted).
+
+New endpoints (require `auth:sanctum`):
+- `GET /api/seller/banks?country=nigeria` → returns `{ banks: [{ name, code, slug, type }] }` from Paystack (cached 12h).
+- `POST /api/seller/resolve-bank` with `{ "account_number": "0123456789", "bank_code": "058" }` → verifies the NUBAN account via Paystack and returns `{ account_number, account_name, bank_id }`.
+- `POST /api/seller/update-payment-info` with `{ bank_name, bank_code, bank_account_number, bank_account_name?, verify_with_paystack? }`:
+  - If `bank_account_name` is omitted (or `verify_with_paystack: true`), the backend resolves and stores the verified account name from Paystack automatically.
+
+### `is_verified` & KYC Payout Gating
+- Completing onboarding grants the `seller` role so the user can create and manage products, but leaves `is_verified: false` until an admin approves their KYC submission (`POST /api/admin/kyc/{seller}/approve`).
+- `POST /api/seller/payouts` now requires KYC approval (`kyc_status === "approved"`), returning `422` (`"Complete and verify your KYC before requesting a payout."`) otherwise.
+- `GET /api/seller/progress` includes top-level `onboarding_completed`, `is_verified`, and `payout_eligible` booleans.
+
+**Frontend steps:**
+1. Populate the category `<select>` from `GET /api/categories` and submit `business_category_id` alongside `city`, `state`, `years_in_business`, and `agreement_accepted` to `POST /api/seller/onboard`.
+2. Render field-level form errors from `error.data.errors` instead of reading only `error.data.message`.
+3. Replace free-text bank inputs with `GET /api/seller/banks` + live `POST /api/seller/resolve-bank` lookup when 10 digits are entered, and remove PayPal UI options.
+4. Show a KYC verification prompt on the seller payouts/withdrawals screen whenever `payout_eligible === false`.

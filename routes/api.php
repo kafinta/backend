@@ -313,10 +313,13 @@ Route::middleware(['auth:sanctum,web'])->group(function () {
 
     // New Seller Verification Routes - Step by Step Approach
     Route::prefix('seller')->middleware('auth:sanctum')->group(function () {
+        Route::post('/onboard', [SellerController::class, 'onboard'])->name('seller.onboard');
         Route::post('/verify-phone', [SellerController::class, 'verifyPhone'])->name('seller.verify-phone');
         Route::post('/update-profile', [SellerController::class, 'updateProfile'])->name('seller.update-profile');
         Route::post('/verify-kyc', [SellerController::class, 'verifyKYC'])->name('seller.verify-kyc');
         Route::post('/accept-agreement', [SellerController::class, 'acceptAgreement'])->name('seller.accept-agreement');
+        Route::get('/banks', [SellerController::class, 'listBanks'])->name('seller.banks');
+        Route::post('/resolve-bank', [SellerController::class, 'resolveBankAccount'])->middleware('throttle:20,1')->name('seller.resolve-bank');
         Route::post('/update-payment-info', [SellerController::class, 'updatePaymentInfo'])->name('seller.update-payment-info');
         Route::post('/update-social-media', [SellerController::class, 'updateSocialMedia'])->name('seller.update-social-media');
         Route::post('/complete-onboarding', [SellerController::class, 'completeOnboarding'])->name('seller.complete-onboarding');

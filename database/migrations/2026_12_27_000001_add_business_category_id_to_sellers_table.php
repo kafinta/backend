@@ -14,11 +14,19 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('sellers', function (Blueprint $table) {
-            $table->foreignId('business_category_id')
-                ->nullable()
-                ->after('business_category')
-                ->constrained('categories')
-                ->nullOnDelete();
+            if (!Schema::hasColumn('sellers', 'city')) {
+                $table->string('city', 120)->nullable()->after('business_address');
+            }
+            if (!Schema::hasColumn('sellers', 'state')) {
+                $table->string('state', 120)->nullable()->after('city');
+            }
+            if (!Schema::hasColumn('sellers', 'business_category_id')) {
+                $table->foreignId('business_category_id')
+                    ->nullable()
+                    ->after('business_category')
+                    ->constrained('categories')
+                    ->nullOnDelete();
+            }
         });
 
         // Best-effort backfill for existing sellers whose string business_category matches a Category.
@@ -64,7 +72,13 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('sellers', function (Blueprint $table) {
-            $table->dropConstrainedForeignId('business_category_id');
+            if (Schema::hasColumn('sellers', 'business_category_id')) {
+                $table->dropConstrainedForeignId('business_category_id');
+            }
+            $columnsToDrop = array_values(array_filter(['city', 'state'], fn ($col) => Schema::hasColumn('sellers', $col)));
+            if (!empty($columnsToDrop)) {
+                $table->dropColumn($columnsToDrop);
+            }
         });
     }
 };

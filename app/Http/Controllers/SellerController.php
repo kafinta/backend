@@ -8,6 +8,7 @@ use App\Models\Role;
 use App\Models\Seller;
 use App\Services\FileService;
 use App\Services\EmailService;
+use App\Services\PaystackPaymentService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -25,12 +26,95 @@ class SellerController extends ImprovedController
 {
     protected $fileService;
     protected $emailService;
+    protected $paystackPaymentService;
 
-    public function __construct(FileService $fileService, EmailService $emailService)
-    {
+    public function __construct(
+        FileService $fileService,
+        EmailService $emailService,
+        PaystackPaymentService $paystackPaymentService
+    ) {
         $this->middleware(['auth:sanctum']);
         $this->fileService = $fileService;
         $this->emailService = $emailService;
+        $this->paystackPaymentService = $paystackPaymentService;
+    }
+
+    /**
+     * Consolidated onboarding submission: saves business profile and seller agreement
+     * in a single step, and completes seller activation when email and phone are verified.
+     *
+     * @param Request $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function onboard(Request $request)
+    {
+        try {
+            $rules = array_merge($this->profileValidationRules(), [
+                'agreement_accepted' => 'required|boolean|in:1,true',
+                'agreement_version' => 'required|string|max:50',
+            ]);
+
+            $validator = Validator::make($request->all(), $rules);
+            if ($validator->fails()) {
+                return $this->respondWithValidationError($validator->errors(), 422);
+            }
+
+            $category = $this->resolveBusinessCategory($request);
+            if (!$category) {
+                return $this->respondWithValidationError([
+                    'business_category_id' => ['Selected business category is invalid. Choose a valid category from /api/categories.'],
+                ], 422);
+            }
+
+            $user = auth()->user();
+            $seller = DB::transaction(function () use ($request, $category, $user) {
+                $seller = $this->getOrCreateSeller($user->id);
+                $this->applyBusinessProfile($seller, $request, $category, $user);
+                $this->applySellerAgreement($seller, $request);
+                $seller->save();
+                return $seller;
+            });
+
+            $seller->load('category:id,name,slug');
+
+            if ($this->areRequiredStepsCompleted($seller, $user)) {
+                $result = $this->finalizeOnboarding($seller, $user);
+                $pendingOptional = $result['pending_optional_steps'];
+                $message = 'Seller onboarding completed successfully! You can now start selling.';
+                if (!empty($pendingOptional)) {
+                    $message .= ' Complete KYC verification to earn the verified badge and unlock payout withdrawals.';
+                }
+
+                return $this->respondWithSuccess($message, 200, [
+                    'seller' => $result['seller'],
+                    'onboarding_completed' => true,
+                    'is_seller' => true,
+                    'is_verified' => (bool) $result['seller']->is_verified,
+                    'missing_required_steps' => [],
+                    'pending_optional_steps' => $pendingOptional,
+                ]);
+            }
+
+            return $this->respondWithSuccess(
+                'Business profile and agreement saved. Complete the remaining required verification steps to activate your store.',
+                200,
+                [
+                    'seller' => $seller,
+                    'onboarding_completed' => false,
+                    'is_seller' => $user->hasRole('seller'),
+                    'is_verified' => (bool) $seller->is_verified,
+                    'missing_required_steps' => $this->missingRequiredStepNames($seller, $user),
+                    'pending_optional_steps' => [],
+                ]
+            );
+        } catch (\Exception $e) {
+            Log::error('Consolidated seller onboarding error', [
+                'error' => $e->getMessage(),
+                'user_id' => auth()->id()
+            ]);
+
+            return $this->respondWithError('Error saving onboarding details: ' . $e->getMessage(), 500);
+        }
     }
 
 
@@ -50,7 +134,7 @@ class SellerController extends ImprovedController
             ]);
 
             if ($validator->fails()) {
-                return $this->respondWithError($validator->errors()->first(), 422);
+                return $this->respondWithValidationError($validator->errors(), 422);
             }
 
             // Get or create seller record
@@ -97,42 +181,23 @@ class SellerController extends ImprovedController
     public function updateProfile(Request $request)
     {
         try {
-            $validator = Validator::make($request->all(), [
-                'business_name' => 'required|string|max:255',
-                'business_description' => 'nullable|string',
-                'business_address' => 'required|string',
-                'business_category_id' => 'required_without:business_category|nullable|integer|exists:categories,id',
-                'business_category' => 'required_without:business_category_id|nullable|string|max:255',
-                'business_website' => 'nullable|url|max:255',
-            ]);
+            $validator = Validator::make($request->all(), $this->profileValidationRules());
 
             if ($validator->fails()) {
-                return $this->respondWithError($validator->errors()->first(), 422);
+                return $this->respondWithValidationError($validator->errors(), 422);
             }
 
             $category = $this->resolveBusinessCategory($request);
             if (!$category) {
-                return $this->respondWithError(
-                    'Selected business category is invalid. Choose a valid category from /api/categories.',
-                    422
-                );
+                return $this->respondWithValidationError([
+                    'business_category_id' => ['Selected business category is invalid. Choose a valid category from /api/categories.'],
+                ], 422);
             }
 
             // Get or create seller record
-            $seller = $this->getOrCreateSeller(auth()->id());
-
-            // Update seller profile
-            $seller->business_name = $request->business_name;
-            $seller->business_description = $request->business_description;
-            $seller->business_address = $request->business_address;
-
-            // Align business category with the canonical Category record while keeping display name in sync
-            $seller->business_category_id = $category->id;
-            $seller->business_category = $category->name;
-            $seller->business_website = $request->business_website;
-
-            // Mark profile as completed
-            $seller->profile_completed_at = now();
+            $user = auth()->user();
+            $seller = $this->getOrCreateSeller($user->id);
+            $this->applyBusinessProfile($seller, $request, $category, $user);
             $seller->save();
             $seller->load('category:id,name,slug');
 
@@ -148,6 +213,63 @@ class SellerController extends ImprovedController
 
             return $this->respondWithError('Error updating profile: ' . $e->getMessage(), 500);
         }
+    }
+
+    protected function profileValidationRules(): array
+    {
+        return [
+            'business_name' => 'required|string|max:255',
+            'business_description' => 'nullable|string',
+            'business_address' => 'required|string',
+            'city' => 'nullable|string|max:120',
+            'state' => 'nullable|string|max:120',
+            'business_category_id' => 'required_without:business_category|nullable|integer|exists:categories,id',
+            'business_category' => 'required_without:business_category_id|nullable|string|max:255',
+            'years_in_business' => 'nullable|integer|min:0|max:100',
+            'business_website' => 'nullable|url|max:255',
+            'phone_number' => ['nullable', 'string', 'min:7', 'max:20', 'regex:/^\+?[0-9\s\-()]+$/'],
+        ];
+    }
+
+    protected function applyBusinessProfile(Seller $seller, Request $request, Category $category, $user): void
+    {
+        $seller->business_name = $request->business_name;
+        $seller->business_description = $request->business_description;
+        $seller->business_address = $request->business_address;
+        if ($request->has('city')) {
+            $seller->city = $request->city;
+        }
+        if ($request->has('state')) {
+            $seller->state = $request->state;
+        }
+        if ($request->has('years_in_business')) {
+            $seller->years_in_business = $request->filled('years_in_business') ? (int) $request->years_in_business : null;
+        }
+
+        // Align business category with the canonical Category record while keeping display name in sync
+        $seller->business_category_id = $category->id;
+        $seller->business_category = $category->name;
+        $seller->business_website = $request->business_website;
+
+        if ($request->filled('phone_number')) {
+            $phone = $request->phone_number;
+            $seller->phone_number = $phone;
+            if ($user && $user->phone_number !== $phone) {
+                $user->phone_number = $phone;
+                $user->save();
+            }
+        }
+
+        $seller->profile_completed_at = now();
+    }
+
+    protected function applySellerAgreement(Seller $seller, Request $request): void
+    {
+        $seller->agreement_accepted = true;
+        $seller->agreement_version = $request->agreement_version;
+        $seller->agreement_ip_address = $request->ip();
+        $seller->agreement_accepted_at = now();
+        $seller->agreement_completed_at = now();
     }
 
     /**
@@ -192,7 +314,9 @@ class SellerController extends ImprovedController
             }
 
             if (!$request->hasFile('id_document')) {
-                return $this->respondWithError('ID document is required', 422);
+                return $this->respondWithValidationError([
+                    'id_document' => ['ID document is required'],
+                ], 422);
             }
 
             $isMultiUpload = is_array($request->file('id_document'));
@@ -210,7 +334,7 @@ class SellerController extends ImprovedController
             $validator = Validator::make($cleanedData, $rules);
 
             if ($validator->fails()) {
-                return $this->respondWithError($validator->errors()->first(), 422);
+                return $this->respondWithValidationError($validator->errors(), 422);
             }
 
             // Get or create seller record
@@ -287,18 +411,14 @@ class SellerController extends ImprovedController
             ]);
 
             if ($validator->fails()) {
-                return $this->respondWithError($validator->errors()->first(), 422);
+                return $this->respondWithValidationError($validator->errors(), 422);
             }
 
             // Get or create seller record
             $seller = $this->getOrCreateSeller(auth()->id());
 
             // Update agreement information
-            $seller->agreement_accepted = true;
-            $seller->agreement_version = $request->agreement_version;
-            $seller->agreement_ip_address = $request->ip();
-            $seller->agreement_accepted_at = now();
-            $seller->agreement_completed_at = now();
+            $this->applySellerAgreement($seller, $request);
             $seller->save();
 
             return $this->respondWithSuccess('Seller agreement accepted successfully', 200, [
@@ -318,6 +438,51 @@ class SellerController extends ImprovedController
 
 
     /**
+     * List banks supported by Paystack for seller payout setup.
+     * GET /api/seller/banks
+     */
+    public function listBanks(Request $request)
+    {
+        try {
+            $country = (string) $request->query('country', 'nigeria');
+            $banks = $this->paystackPaymentService->listBanks($country);
+
+            return $this->respondWithSuccess('Banks retrieved successfully', 200, [
+                'banks' => $banks,
+            ]);
+        } catch (\Throwable $e) {
+            return $this->respondWithError('Unable to fetch supported banks: ' . $e->getMessage(), 502);
+        }
+    }
+
+    /**
+     * Verify a seller's bank account via Paystack before saving payout details.
+     * POST /api/seller/resolve-bank
+     */
+    public function resolveBankAccount(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'account_number' => ['required', 'string', 'regex:/^[0-9]{8,20}$/'],
+            'bank_code' => 'required|string|max:50',
+        ]);
+
+        if ($validator->fails()) {
+            return $this->respondWithValidationError($validator->errors(), 422);
+        }
+
+        try {
+            $resolved = $this->paystackPaymentService->resolveBankAccount(
+                $request->input('account_number'),
+                $request->input('bank_code')
+            );
+
+            return $this->respondWithSuccess('Bank account resolved successfully', 200, $resolved);
+        } catch (\Throwable $e) {
+            return $this->respondWithError($e->getMessage(), 422);
+        }
+    }
+
+    /**
      * Update payment information
      *
      * @param Request $request
@@ -327,38 +492,45 @@ class SellerController extends ImprovedController
     {
         try {
             $validator = Validator::make($request->all(), [
-                'payment_method' => 'required|string|in:bank_transfer,paypal',
-                'bank_name' => 'required_if:payment_method,bank_transfer|string|max:255',
-                'bank_account_number' => 'required_if:payment_method,bank_transfer|string|max:255',
-                'bank_account_name' => 'required_if:payment_method,bank_transfer|string|max:255',
-                'bank_code' => 'nullable|string|max:50',
-                'bank_routing_number' => 'nullable|string|max:255',
-                'paypal_email' => 'required_if:payment_method,paypal|email|max:255',
+                'payment_method' => 'nullable|string|in:bank_transfer',
+                'bank_name' => 'required|string|max:255',
+                'bank_account_number' => ['required', 'string', 'regex:/^[0-9]{8,20}$/'],
+                'bank_account_name' => 'nullable|string|max:255',
+                'bank_code' => 'required_without:bank_routing_number|nullable|string|max:50',
+                'bank_routing_number' => 'required_without:bank_code|nullable|string|max:255',
+                'verify_with_paystack' => 'nullable|boolean',
             ]);
 
             if ($validator->fails()) {
-                return $this->respondWithError($validator->errors()->first(), 422);
+                return $this->respondWithValidationError($validator->errors(), 422);
             }
 
-            if ($request->payment_method === 'bank_transfer' && !$request->filled('bank_code') && !$request->filled('bank_routing_number')) {
-                return $this->respondWithError('Bank code or routing number is required for bank transfers.', 422);
+            $bankCode = trim((string) $request->input('bank_code', $request->input('bank_routing_number')));
+            $accountNumber = trim((string) $request->input('bank_account_number'));
+            $accountName = trim((string) $request->input('bank_account_name', ''));
+
+            if ($accountName === '' || $request->boolean('verify_with_paystack')) {
+                try {
+                    $resolved = $this->paystackPaymentService->resolveBankAccount($accountNumber, $bankCode);
+                    $accountName = $resolved['account_name'];
+                } catch (\Throwable $e) {
+                    return $this->respondWithValidationError([
+                        'bank_account_number' => [$e->getMessage()],
+                    ], 422);
+                }
             }
 
             // Get or create seller record
             $seller = $this->getOrCreateSeller(auth()->id());
 
-            // Update payment information based on payment method
-            $seller->payment_method = $request->payment_method;
-
-            if ($request->payment_method === 'bank_transfer') {
-                $seller->bank_name = $request->bank_name;
-                $seller->bank_account_number = $request->bank_account_number;
-                $seller->bank_account_name = $request->bank_account_name;
-                $seller->bank_code = $request->input('bank_code', $request->input('bank_routing_number'));
-                $seller->bank_routing_number = $request->input('bank_routing_number', $request->input('bank_code'));
-            } else if ($request->payment_method === 'paypal') {
-                $seller->paypal_email = $request->paypal_email;
-            }
+            // Store Nigerian bank transfer payout details
+            $seller->payment_method = 'bank_transfer';
+            $seller->bank_name = $request->bank_name;
+            $seller->bank_account_number = $accountNumber;
+            $seller->bank_account_name = $accountName;
+            $seller->bank_code = $bankCode;
+            $seller->bank_routing_number = $request->input('bank_routing_number', $bankCode);
+            $seller->paypal_email = null;
 
             // Mark payment info as completed
             $seller->payment_info_completed_at = now();
@@ -397,11 +569,7 @@ class SellerController extends ImprovedController
 
             // Check if all required steps are completed
             if (!$this->areRequiredStepsCompleted($seller, $user)) {
-                $missingSteps = [];
-                if (!$user->email_verified_at) $missingSteps[] = 'email verification';
-                if (!$seller->phone_verified_at) $missingSteps[] = 'phone verification';
-                if (!$seller->profile_completed_at || (!$seller->business_category_id && !$seller->business_category)) $missingSteps[] = 'business profile';
-                if (!$seller->agreement_completed_at) $missingSteps[] = 'seller agreement';
+                $missingSteps = $this->missingRequiredStepNames($seller, $user, true);
 
                 return $this->respondWithError(
                     'Required steps must be completed: ' . implode(', ', $missingSteps),
@@ -409,24 +577,8 @@ class SellerController extends ImprovedController
                 );
             }
 
-            // Mark onboarding as completed
-            $seller->onboarding_completed_at = now();
-            $seller->is_verified = true;
-            $seller->save();
-
-            // Assign seller role to user
-            $sellerRole = Role::where('slug', 'seller')->first();
-
-            if (!$sellerRole) {
-                return $this->respondWithError('Seller role not found', 500);
-            }
-
-            auth()->user()->roles()->syncWithoutDetaching([$sellerRole->id]);
-
-            // Determine if any optional steps are still pending
-            $pendingOptionalSteps = [];
-            if (!$seller->kyc_verified_at) $pendingOptionalSteps[] = 'KYC verification';
-            if (!$seller->payment_info_completed_at) $pendingOptionalSteps[] = 'payment information';
+            $result = $this->finalizeOnboarding($seller, $user);
+            $pendingOptionalSteps = $result['pending_optional_steps'];
 
             $message = 'Seller onboarding completed successfully! You can now start selling.';
             if (!empty($pendingOptionalSteps)) {
@@ -434,8 +586,9 @@ class SellerController extends ImprovedController
             }
 
             return $this->respondWithSuccess($message, 200, [
-                'seller' => $seller,
+                'seller' => $result['seller'],
                 'is_seller' => true,
+                'is_verified' => (bool) $result['seller']->is_verified,
                 'pending_optional_steps' => $pendingOptionalSteps
             ]);
         } catch (\Exception $e) {
@@ -446,6 +599,50 @@ class SellerController extends ImprovedController
 
             return $this->respondWithError('Error completing onboarding: ' . $e->getMessage(), 500);
         }
+    }
+
+    protected function finalizeOnboarding(Seller $seller, $user): array
+    {
+        if (!$seller->onboarding_completed_at) {
+            $seller->onboarding_completed_at = now();
+            $seller->save();
+        }
+
+        // Assign seller role to user; is_verified remains reserved for KYC approval
+        $sellerRole = Role::where('slug', 'seller')->firstOrFail();
+        $user->roles()->syncWithoutDetaching([$sellerRole->id]);
+
+        $pendingOptionalSteps = [];
+        if ($seller->kyc_status !== 'approved' && !$seller->kyc_verified_at) {
+            $pendingOptionalSteps[] = 'KYC verification';
+        }
+        if (!$seller->payment_info_completed_at) {
+            $pendingOptionalSteps[] = 'payment information';
+        }
+
+        return [
+            'seller' => $seller,
+            'pending_optional_steps' => $pendingOptionalSteps,
+        ];
+    }
+
+    protected function missingRequiredStepNames(Seller $seller, $user, bool $lowercase = false): array
+    {
+        $missing = [];
+        if (!$user->email_verified_at) {
+            $missing[] = $lowercase ? 'email verification' : 'Email verification';
+        }
+        if (!$seller->phone_verified_at) {
+            $missing[] = $lowercase ? 'phone verification' : 'Phone verification';
+        }
+        if (!$seller->profile_completed_at || (!$seller->business_category_id && !$seller->business_category)) {
+            $missing[] = $lowercase ? 'business profile' : 'Business profile';
+        }
+        if (!$seller->agreement_completed_at) {
+            $missing[] = $lowercase ? 'seller agreement' : 'Seller agreement';
+        }
+
+        return $missing;
     }
 
     /**
@@ -504,7 +701,7 @@ class SellerController extends ImprovedController
                     'status' => $seller->kyc_status ?? ($seller->kyc_verified_at ? 'approved' : 'none'),
                     'rejection_reason' => $seller->kyc_rejection_reason,
                     'required' => false,
-                    'benefit' => 'Increase customer trust and unlock higher selling limits',
+                    'benefit' => 'Earn the verified badge and unlock payout withdrawals',
                     'estimated_time' => '10 minutes'
                 ],
                 [
@@ -529,13 +726,7 @@ class SellerController extends ImprovedController
             $canComplete = $this->canCompleteOnboarding($seller, $user);
 
             // Get missing required steps
-            $missingRequiredSteps = [];
-            if (!$canComplete) {
-                if (!$user->email_verified_at) $missingRequiredSteps[] = 'Email verification';
-                if (!$seller->phone_verified_at) $missingRequiredSteps[] = 'Phone verification';
-                if (!$seller->profile_completed_at || (!$seller->business_category_id && !$seller->business_category)) $missingRequiredSteps[] = 'Business profile';
-                if (!$seller->agreement_completed_at) $missingRequiredSteps[] = 'Seller agreement';
-            }
+            $missingRequiredSteps = $canComplete ? [] : $this->missingRequiredStepNames($seller, $user);
 
             // Get completed steps
             $completedSteps = $this->getCompletedSteps($seller, $user);
@@ -548,6 +739,9 @@ class SellerController extends ImprovedController
 
             return $this->respondWithSuccess('Onboarding progress retrieved', 200, [
                 'can_complete' => $canComplete,
+                'onboarding_completed' => $seller->onboarding_completed_at !== null,
+                'is_verified' => (bool) $seller->is_verified,
+                'payout_eligible' => ($seller->kyc_status === 'approved' || $seller->kyc_verified_at !== null),
                 'required_steps' => $requiredSteps,
                 'optional_steps' => $optionalSteps,
                 'missing_required_steps' => $missingRequiredSteps,
@@ -757,7 +951,7 @@ class SellerController extends ImprovedController
             ]);
 
             if ($validator->fails()) {
-                return $this->respondWithError($validator->errors()->first(), 422);
+                return $this->respondWithValidationError($validator->errors(), 422);
             }
 
             // Get or create seller record
@@ -865,7 +1059,7 @@ class SellerController extends ImprovedController
         ]);
 
         if ($validator->fails()) {
-            return $this->respondWithError($validator->errors(), 422);
+            return $this->respondWithValidationError($validator->errors(), 422);
         }
 
         if ($seller->kyc_status !== 'pending') {

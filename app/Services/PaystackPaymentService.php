@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Order;
 use App\Models\Payment;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -143,6 +144,79 @@ class PaystackPaymentService
         }
 
         return $response->json('data', []);
+    }
+
+    /**
+     * List active banks supported by Paystack for payouts.
+     *
+     * @return array<int, array{name: string, code: string, slug: ?string, type: ?string}>
+     */
+    public function listBanks(string $country = 'nigeria'): array
+    {
+        $this->ensureConfigured();
+
+        $normalizedCountry = strtolower(trim($country)) ?: 'nigeria';
+        $cacheKey = "paystack_banks_{$normalizedCountry}";
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && !empty($cached)) {
+            return $cached;
+        }
+
+        $response = $this->client()->get('/bank', [
+            'country' => $normalizedCountry,
+            'perPage' => 100,
+        ]);
+
+        if (!$response->successful() || !$response->json('status')) {
+            throw new RuntimeException('Paystack could not fetch bank list: ' . $this->gatewayMessage($response));
+        }
+
+        $banks = collect($response->json('data', []))
+            ->filter(fn ($bank) => !empty($bank['name']) && !empty($bank['code']) && ($bank['active'] ?? true))
+            ->map(fn ($bank) => [
+                'name' => (string) $bank['name'],
+                'code' => (string) $bank['code'],
+                'slug' => $bank['slug'] ?? null,
+                'type' => $bank['type'] ?? null,
+            ])
+            ->values()
+            ->all();
+
+        if (!empty($banks)) {
+            Cache::put($cacheKey, $banks, now()->addHours(12));
+        }
+
+        return $banks;
+    }
+
+    /**
+     * Resolve a bank account holder name from account number + Paystack bank code.
+     *
+     * @return array{account_number: string, account_name: string, bank_id: mixed}
+     */
+    public function resolveBankAccount(string $accountNumber, string $bankCode): array
+    {
+        $this->ensureConfigured();
+
+        $response = $this->client()->get('/bank/resolve', [
+            'account_number' => trim($accountNumber),
+            'bank_code' => trim($bankCode),
+        ]);
+
+        if (!$response->successful() || !$response->json('status')) {
+            throw new RuntimeException('Could not verify bank account: ' . $this->gatewayMessage($response));
+        }
+
+        $data = $response->json('data', []);
+        if (empty($data['account_name'])) {
+            throw new RuntimeException('Paystack returned an empty account name.');
+        }
+
+        return [
+            'account_number' => (string) ($data['account_number'] ?? trim($accountNumber)),
+            'account_name' => (string) $data['account_name'],
+            'bank_id' => $data['bank_id'] ?? null,
+        ];
     }
 
     protected function client(): PendingRequest
