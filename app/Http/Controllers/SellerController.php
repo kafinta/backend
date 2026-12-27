@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 use App\Http\Controllers\ImprovedController;
 
+use App\Models\Category;
 use App\Models\Role;
 use App\Models\Seller;
 use App\Services\FileService;
@@ -100,12 +101,21 @@ class SellerController extends ImprovedController
                 'business_name' => 'required|string|max:255',
                 'business_description' => 'nullable|string',
                 'business_address' => 'required|string',
-                'business_category' => 'required|string|max:255',
+                'business_category_id' => 'required_without:business_category|nullable|integer|exists:categories,id',
+                'business_category' => 'required_without:business_category_id|nullable|string|max:255',
                 'business_website' => 'nullable|url|max:255',
             ]);
 
             if ($validator->fails()) {
                 return $this->respondWithError($validator->errors()->first(), 422);
+            }
+
+            $category = $this->resolveBusinessCategory($request);
+            if (!$category) {
+                return $this->respondWithError(
+                    'Selected business category is invalid. Choose a valid category from /api/categories.',
+                    422
+                );
             }
 
             // Get or create seller record
@@ -116,13 +126,15 @@ class SellerController extends ImprovedController
             $seller->business_description = $request->business_description;
             $seller->business_address = $request->business_address;
 
-            // Update business information
-            $seller->business_category = $request->business_category;
+            // Align business category with the canonical Category record while keeping display name in sync
+            $seller->business_category_id = $category->id;
+            $seller->business_category = $category->name;
             $seller->business_website = $request->business_website;
 
             // Mark profile as completed
             $seller->profile_completed_at = now();
             $seller->save();
+            $seller->load('category:id,name,slug');
 
             return $this->respondWithSuccess('Business profile updated successfully', 200, [
                 'seller' => $seller,
@@ -136,6 +148,29 @@ class SellerController extends ImprovedController
 
             return $this->respondWithError('Error updating profile: ' . $e->getMessage(), 500);
         }
+    }
+
+    /**
+     * Resolve a Category model from business_category_id or legacy business_category string (id, slug, or name).
+     */
+    protected function resolveBusinessCategory(Request $request): ?Category
+    {
+        if ($request->filled('business_category_id')) {
+            return Category::find((int) $request->input('business_category_id'));
+        }
+
+        $raw = trim((string) $request->input('business_category', ''));
+        if ($raw === '') {
+            return null;
+        }
+
+        if (ctype_digit($raw)) {
+            return Category::find((int) $raw);
+        }
+
+        return Category::where('slug', $raw)
+            ->orWhereRaw('LOWER(name) = ?', [Str::lower($raw)])
+            ->first();
     }
 
     /**
@@ -365,7 +400,7 @@ class SellerController extends ImprovedController
                 $missingSteps = [];
                 if (!$user->email_verified_at) $missingSteps[] = 'email verification';
                 if (!$seller->phone_verified_at) $missingSteps[] = 'phone verification';
-                if (!$seller->profile_completed_at || !$seller->business_category) $missingSteps[] = 'business profile';
+                if (!$seller->profile_completed_at || (!$seller->business_category_id && !$seller->business_category)) $missingSteps[] = 'business profile';
                 if (!$seller->agreement_completed_at) $missingSteps[] = 'seller agreement';
 
                 return $this->respondWithError(
@@ -446,7 +481,7 @@ class SellerController extends ImprovedController
                 [
                     'id' => 'profile_completion',
                     'name' => 'Business Profile',
-                    'completed' => ($seller->profile_completed_at && $seller->business_category) ? true : false,
+                    'completed' => ($seller->profile_completed_at && ($seller->business_category_id || $seller->business_category)) ? true : false,
                     'required' => true,
                     'benefit' => 'Help customers find and trust your business',
                     'estimated_time' => '5 minutes'
@@ -498,7 +533,7 @@ class SellerController extends ImprovedController
             if (!$canComplete) {
                 if (!$user->email_verified_at) $missingRequiredSteps[] = 'Email verification';
                 if (!$seller->phone_verified_at) $missingRequiredSteps[] = 'Phone verification';
-                if (!$seller->profile_completed_at || !$seller->business_category) $missingRequiredSteps[] = 'Business profile';
+                if (!$seller->profile_completed_at || (!$seller->business_category_id && !$seller->business_category)) $missingRequiredSteps[] = 'Business profile';
                 if (!$seller->agreement_completed_at) $missingRequiredSteps[] = 'Seller agreement';
             }
 
@@ -548,7 +583,7 @@ class SellerController extends ImprovedController
             }
 
             // Load relationships
-            $seller->load(['user:id,email']);
+            $seller->load(['user:id,email', 'category:id,name,slug']);
 
             return $this->respondWithSuccess('Seller profile retrieved', 200, $seller);
 
@@ -642,7 +677,7 @@ class SellerController extends ImprovedController
         return $user->email_verified_at &&
                $seller->phone_verified_at &&
                $seller->profile_completed_at &&
-               $seller->business_category &&
+               ($seller->business_category_id || $seller->business_category) &&
                $seller->agreement_completed_at;
     }
 
@@ -694,7 +729,7 @@ class SellerController extends ImprovedController
 
         if (!$user->email_verified_at) $nextSteps[] = 'email_verification';
         if (!$seller->phone_verified_at) $nextSteps[] = 'phone_verification';
-        if (!$seller->profile_completed_at || !$seller->business_category) $nextSteps[] = 'profile_completion';
+        if (!$seller->profile_completed_at || (!$seller->business_category_id && !$seller->business_category)) $nextSteps[] = 'profile_completion';
         if ($seller->kyc_status !== 'approved' && !$seller->kyc_verified_at) $nextSteps[] = 'kyc_verification';
         if (!$seller->agreement_completed_at) $nextSteps[] = 'agreement_acceptance';
         if (!$seller->payment_info_completed_at) $nextSteps[] = 'payment_information';

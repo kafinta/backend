@@ -225,6 +225,7 @@ The `kyc_verification` item inside `data.optional_steps` now includes `status` a
   - `POST /api/admin/kyc/{seller}/reject` with `{ "reason": "..." }`
   - `GET /api/sellers/{seller}/document?index=0|1` — downloads front/back KYC document when multiple files are uploaded (`id_documents[]` persisted).
 - **Phone verification (`POST /api/seller/verify-phone`):** Now validates phone number format (`min:7`, `max:20`).
+- **Business profile category (`POST /api/seller/update-profile`):** Accepts `business_category_id` (recommended, from `GET /api/categories`) or a matching category name/slug in `business_category`, syncing both `business_category_id` and `business_category` and returning `category: { id, name, slug }`. Unknown free-text categories now return `422`.
 
 ---
 

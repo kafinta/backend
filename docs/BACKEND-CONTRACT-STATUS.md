@@ -50,7 +50,8 @@ Consolidated tracker covering:
 | `ORD-04` | Order pagination & status filtering | ✅ Done | `GET /api/orders` supports `?per_page=` (`1..100`, default `15`) and `?status=`. `GET /api/seller/orders` (and legacy `/api/sellers/seller/orders`) supports `?status=` and optional `?per_page=`. |
 | `ONB-04` | Distinguish submitted vs admin-reviewed KYC state | ✅ Done | `verifyKYC` sets `kyc_status = 'pending'`; admin routes `GET /api/admin/kyc/pending`, `POST /api/admin/kyc/{seller}/approve`, `POST /api/admin/kyc/{seller}/reject` are wired; fixed `Seller::$fillable` mass-assignment bug and updated `GET /api/seller/progress` to return `status` and `rejection_reason` on `kyc_verification`. |
 | `ONB-06 / ONB-13` | Multi-file KYC persistence & phone format validation | ✅ Done | Added `sellers.id_documents` JSON column; `verifyKYC` accepts single or up to 2 files and stores all paths (`downloadDocument` accepts `?index=0|1`). `verifyPhone` validates phone format (`min:7`, `max:20`, phone regex). |
-| `ONB-01 / ONB-14` | Real phone OTP & category ID alignment | ⬜ Not Started | `verifyPhone` still checks `"123456"` (requires SMS provider decision) and `business_category` remains a string. |
+| `ONB-14` | Align `business_category` with `categories` | ✅ Done | Added `sellers.business_category_id` FK migration with backfill; `POST /api/seller/update-profile` accepts `business_category_id` or a matching category name/slug/id in `business_category`, syncing both fields and exposing `category`. |
+| `ONB-01` | Real phone OTP delivery (`verifyPhone`) | ⬜ Not Started | `verifyPhone` still checks `"123456"` (awaiting decision on removing fake OTP vs integrating an SMS OTP provider). |
 | `PRD-03` | Disallow `inactive` on create | ✅ Done | `POST /api/products/basic-info` now accepts only `draft` or `active` statuses. |
 | `PRD-04` | Require product price greater than zero | ✅ Done | Product create and update validation now reject prices of zero or less. |
 | `PRD-05` | Enforce image cap across product upload endpoints | ✅ Done | Product creation, update, and direct upload now enforce the shared 10-image-per-product maximum, including existing images and requested deletions. |
@@ -60,7 +61,7 @@ Consolidated tracker covering:
 | `REV-05 / 06 / 07` | Real `verified_purchase`, `latest_reviews` loading, image shape | ✅ Done | `ReviewResource` and `ProductResource::latest_reviews` derive `verified_purchase` from delivered orders (precomputed in bulk on index/detail queries) and normalize `images` to an array (`[]` when empty); `ProductController::show`/`showBySlug` eager-load top-3 active parent reviews and top-level `active_reviews_count`. |
 | `CAT-03` | Fix storage disk mismatch on taxonomy images | ✅ Done | `CategoryController`, `SubcategoryController`, and `LocationController` now pass `'public'` disk to `storeAs()` so files save to `storage/app/public/...` matching `/storage/...` URLs. |
 | `CAT-09` | Optional pagination on `/categories` & `/locations` | ⬜ Deferred | Kept unpaginated to preserve the existing frontend response contract; expected catalogue size does not justify pagination. |
-| `A-09` | Review 30-day remember-me session on unverified signups | ⬜ Not Started | `UserController::register()` still calls `Auth::guard('web')->login($user, true)`. |
+| `A-09` | Drop 30-day remember-me on unverified signups | ✅ Done | `UserController::register()` now calls `Auth::guard('web')->login($user, false)` so new users stay signed in for a normal session without a persistent remember-me cookie. |
 
 ---
 

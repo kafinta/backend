@@ -23,6 +23,7 @@ class Seller extends Model
         'rating',
         // Business category fields
         'business_category',
+        'business_category_id',
         'years_in_business',
         'business_website',
         // Social media fields
@@ -65,6 +66,11 @@ class Seller extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function category()
+    {
+        return $this->belongsTo(Category::class, 'business_category_id');
     }
 
     public function earnings()

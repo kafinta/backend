@@ -377,4 +377,43 @@ class MarketplaceOrdersAndKycEnhancementsTest extends TestCase
             ->get("/api/sellers/{$seller->id}/document?index=1")
             ->assertOk();
     }
+
+    public function test_seller_profile_aligns_business_category_with_categories(): void
+    {
+        $sellerUser = $this->makeUser('customer');
+        $category = Category::create(['name' => 'Furniture', 'slug' => 'furniture']);
+
+        // Reject arbitrary free-text categories not in /api/categories
+        $this->actingAs($sellerUser, 'sanctum')
+            ->postJson('/api/seller/update-profile', [
+                'business_name' => 'Studio Uno',
+                'business_address' => '10 Broad Street',
+                'business_category' => 'Random Unlisted Category',
+            ])
+            ->assertStatus(422);
+
+        // Accept canonical business_category_id and sync string display name
+        $this->actingAs($sellerUser, 'sanctum')
+            ->postJson('/api/seller/update-profile', [
+                'business_name' => 'Studio Uno',
+                'business_address' => '10 Broad Street',
+                'business_category_id' => $category->id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.seller.business_category_id', $category->id)
+            ->assertJsonPath('data.seller.business_category', 'Furniture')
+            ->assertJsonPath('data.seller.category.id', $category->id);
+
+        // Also accept legacy string name/slug matching an existing Category
+        $lighting = Category::create(['name' => 'Lighting', 'slug' => 'lighting']);
+        $this->actingAs($sellerUser, 'sanctum')
+            ->postJson('/api/seller/update-profile', [
+                'business_name' => 'Studio Uno',
+                'business_address' => '10 Broad Street',
+                'business_category' => 'lighting',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.seller.business_category_id', $lighting->id)
+            ->assertJsonPath('data.seller.business_category', 'Lighting');
+    }
 }
