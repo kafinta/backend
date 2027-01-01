@@ -23,6 +23,7 @@ use App\Http\Controllers\SocialAuthController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\RefundController;
 use App\Http\Controllers\PayoutController;
+use App\Http\Controllers\AdminStaffController;
 
 
 
@@ -113,6 +114,11 @@ Route::middleware(['throttle:10,1'])->prefix('auth')->group(function () {
 
     // OAuth token authentication (for mobile/SPA)
     Route::post('/oauth/token', [SocialAuthController::class, 'authenticateWithToken'])->name('oauth.token');
+
+    // Accept staff invitation (public, token-gated)
+    Route::post('/invitations/accept', [AdminStaffController::class, 'acceptInvitation'])
+        ->middleware('throttle:6,1')
+        ->name('staff.invitations.accept');
 });
 
 // OAuth Protected Routes
@@ -158,8 +164,8 @@ Route::apiResources([
     'attributes.values' => AttributeValueController::class,
 ], ['only' => ['index', 'show']]);
 
-// Catalogue writes require an authenticated admin
-Route::middleware(['auth:sanctum', 'role:admin'])->group(function () {
+// Catalogue writes require catalogue.manage permission
+Route::middleware(['auth:sanctum', 'permission:catalogue.manage'])->group(function () {
     Route::apiResources([
         'categories' => CategoryController::class,
         'locations' => LocationController::class,
@@ -266,8 +272,8 @@ Route::middleware(['auth:sanctum,web'])->group(function () {
 
     // Seller Routes
     Route::prefix('sellers')->group(function () {
-        // Routes that require seller or admin role
-        Route::middleware('role:seller|admin')->group(function() {
+        // Seller profile & private KYC document download (owner or kyc.review permission)
+        Route::middleware('auth:sanctum')->group(function() {
             Route::get('{seller}', [SellerController::class, 'show'])->name('sellers.show');
             Route::get('{seller}/document', [SellerController::class, 'downloadDocument'])->name('sellers.document.download');
         });
@@ -433,27 +439,44 @@ Route::get('/attributes/{attribute}/values/slug/{slug}', [AttributeValueControll
 // Subcategory filter by category/location slug (location parameter is deprecated)
 Route::get('/subcategories/filter', [SubcategoryController::class, 'filterByCategoryAndLocation']);
 
-// Attribute attachment to subcategory
-Route::middleware(['auth:sanctum', 'role:admin'])->group(function () {
+// Admin & Staff Permission-Gated Routes
+Route::middleware(['auth:sanctum'])->group(function () {
     Route::post('/attributes/subcategory/{subcategoryId}/attach', [AttributeController::class, 'attachToSubcategory'])
-         ->name('attributes.subcategory.attach');
+        ->middleware('permission:catalogue.manage')
+        ->name('attributes.subcategory.attach');
+
+    // Staff access management & permissions
+    Route::prefix('admin')->middleware('permission:users.manage')->group(function () {
+        Route::get('/permissions', [AdminStaffController::class, 'listPermissions'])->name('admin.permissions.index');
+        Route::get('/staff', [AdminStaffController::class, 'index'])->name('admin.staff.index');
+        Route::post('/staff/invitations', [AdminStaffController::class, 'invite'])->name('admin.staff.invite');
+        Route::delete('/staff/invitations/{invitation}', [AdminStaffController::class, 'revokeInvitation'])->name('admin.staff.invitations.revoke');
+        Route::patch('/staff/{user}/access', [AdminStaffController::class, 'updateAccess'])->name('admin.staff.access.update');
+        Route::post('/staff/{user}/deactivate', [AdminStaffController::class, 'deactivate'])->name('admin.staff.deactivate');
+        Route::post('/staff/{user}/reactivate', [AdminStaffController::class, 'reactivate'])->name('admin.staff.reactivate');
+    });
+
+    // Audit logs
+    Route::get('/admin/audit-logs', [AdminStaffController::class, 'auditLogs'])
+        ->middleware('permission:audit.view')
+        ->name('admin.audit-logs.index');
 
     // KYC review
-    Route::prefix('admin/kyc')->group(function () {
+    Route::prefix('admin/kyc')->middleware('permission:kyc.review')->group(function () {
         Route::get('/pending', [SellerController::class, 'kycPending'])->name('admin.kyc.pending');
         Route::post('/{seller}/approve', [SellerController::class, 'kycApprove'])->name('admin.kyc.approve');
         Route::post('/{seller}/reject', [SellerController::class, 'kycReject'])->name('admin.kyc.reject');
     });
 
     // Refund review
-    Route::prefix('admin/refunds')->group(function () {
+    Route::prefix('admin/refunds')->middleware('permission:refunds.review')->group(function () {
         Route::get('/pending', [RefundController::class, 'pending'])->name('admin.refunds.pending');
         Route::post('/{refund}/approve', [RefundController::class, 'approve'])->name('admin.refunds.approve');
         Route::post('/{refund}/reject', [RefundController::class, 'reject'])->name('admin.refunds.reject');
     });
 
     // Payout processing
-    Route::prefix('admin/payouts')->group(function () {
+    Route::prefix('admin/payouts')->middleware('permission:payouts.manage')->group(function () {
         Route::get('/pending', [PayoutController::class, 'pending'])->name('admin.payouts.pending');
         Route::post('/{payout}/process', [PayoutController::class, 'process'])->name('admin.payouts.process');
         Route::post('/{payout}/complete', [PayoutController::class, 'complete'])->name('admin.payouts.complete');
@@ -462,6 +485,7 @@ Route::middleware(['auth:sanctum', 'role:admin'])->group(function () {
 
     // Review moderation
     Route::post('/admin/reviews/{id}/moderate', [\App\Http\Controllers\ReviewController::class, 'moderate'])
+        ->middleware('permission:reviews.moderate')
         ->name('admin.reviews.moderate');
 });
 

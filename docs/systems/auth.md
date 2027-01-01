@@ -79,7 +79,8 @@ Handles user registration, Sanctum cookie/session authentication, email verifica
 - Response `data`: `{ user, email_verification_required: true, verification_email_sent: true|false }`.
 
 ### Login & 2FA Challenge (`POST /api/user/login` → `POST /api/2fa/challenge`)
-- Without 2FA: `data` returns `{ user }` (`UserAccountResource` shape: `{ id, username, email, phone_number, profile_picture, email_verified_at, roles }`).
+- Without 2FA: `data` returns `{ user }` (`UserAccountResource` shape: `{ id, username, email, phone_number, profile_picture, email_verified_at, is_active, two_factor_enabled, roles, permissions }`).
+- **Privileged accounts (`superadmin`, `admin`, `staff`):** 2FA is mandatory (auto-enabled on login if missing; disabling via `POST /api/2fa/disable` returns `403`). Deactivated accounts (`is_active: false`) are rejected with `403`.
 - With 2FA enabled: `POST /api/user/login` sends a 6-digit email code and returns:
 ```json
 {

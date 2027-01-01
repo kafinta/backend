@@ -105,7 +105,22 @@ class UserController extends ImprovedController
                 return $this->respondWithError("Invalid credentials", 401);
             }
 
+            if (!$user->isActive()) {
+                return $this->respondWithError("This account has been deactivated.", 403);
+            }
+
             RateLimiter::clear($throttleKey);
+
+            // Mandatory 2FA for privileged accounts (superadmin, admin, staff)
+            if ($user->isPrivileged() && !$user->two_factor_enabled) {
+                $recoveryCodes = [];
+                for ($i = 0; $i < 8; $i++) {
+                    $recoveryCodes[] = strtoupper(Str::random(10));
+                }
+                $user->two_factor_enabled = true;
+                $user->two_factor_recovery_codes = json_encode($recoveryCodes);
+                $user->save();
+            }
 
             // Check if 2FA is enabled
             if ($user->two_factor_enabled) {
@@ -822,6 +837,10 @@ class UserController extends ImprovedController
         try {
             $user = auth()->user();
             
+            if ($user->isPrivileged()) {
+                return $this->respondWithError('Two-factor authentication is mandatory for privileged accounts.', 403);
+            }
+
             if (!$user->two_factor_enabled) {
                 return $this->respondWithError('Two-factor authentication is not enabled', 400);
             }
@@ -967,6 +986,10 @@ class UserController extends ImprovedController
         try {
             $user = auth()->user();
             
+            if ($user->isPrivileged()) {
+                return $this->respondWithError('Two-factor authentication is mandatory for privileged accounts.', 403);
+            }
+
             if (!$user->two_factor_enabled) {
                 return $this->respondWithError('Two-factor authentication is not enabled', 400);
             }

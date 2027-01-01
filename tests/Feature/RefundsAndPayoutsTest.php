@@ -27,6 +27,7 @@ class RefundsAndPayoutsTest extends TestCase
         Role::firstOrCreate(['slug' => 'customer'], ['name' => 'Customer']);
         Role::firstOrCreate(['slug' => 'seller'], ['name' => 'Seller']);
         Role::firstOrCreate(['slug' => 'admin'], ['name' => 'Admin']);
+        $this->seed(\Database\Seeders\PermissionSeeder::class);
         config(['services.paystack.secret_key' => 'sk_test_dummy']);
     }
 

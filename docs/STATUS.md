@@ -38,9 +38,9 @@ Single source of truth tracking implemented systems, intentionally deferred item
 
 | Area | Item | Status | Summary |
 |---|---|---|---|
-| **Admin Access** | Individual accounts and permission-based staff access | ⬜ Open | Current `customer` / `seller` / `admin` roles have no hierarchy or permission catalog. Plan individual accounts, a protected platform-owner `superadmin`, client business admin, least-privilege staff roles, invitations, deactivation/session revocation, strong authentication, and audit history. See [systems/admin.md](systems/admin.md). |
-| **Admin API** | Staff management and remaining operations endpoints | ⬜ Open | Add protected APIs for privileged account lifecycle and any approved dashboard, global order, review queue, and platform product workflows before exposing those screens. |
-| **Admin Frontend** | Dedicated admin SPA | ⬜ Open | Build against documented and implemented API contracts; start with KYC, refunds, payouts, and catalogue workflows. See [systems/admin.md](systems/admin.md). |
+| **Admin Access** | `superadmin`, `admin`, `staff` RBAC, invitations, mandatory 2FA & audit logs | ✅ Done | Added `permissions`, `permission_role`, `permission_user`, `staff_invitations`, `admin_audit_logs`, `users.is_active` (edited existing migrations), `PermissionMiddleware`, `php artisan admin:bootstrap`, mandatory 2FA for privileged accounts, `/api/admin/staff*`, `/api/admin/permissions`, `/api/auth/invitations/accept`, `/api/admin/audit-logs`, and permission-gated existing admin routes. See [systems/admin.md](systems/admin.md). |
+| **Admin API** | Remaining operations endpoints | ⬜ Open | Add dashboard metrics, global order search/detail (`orders.view`), flagged-review queue (`reviews.moderate`), platform product moderation (`products.moderate`), and dispute resolution (`conflicts.resolve`) endpoints. |
+| **Admin Frontend** | Dedicated admin SPA | ⬜ Open | Build against documented and implemented API contracts (`permissions[]`, `/accept-invite`, 2FA challenge, KYC, refunds, payouts, catalogue, staff management, audit logs). See [systems/admin.md](systems/admin.md). |
 
 The detailed plan is a working checklist. Do not treat proposed roles, permissions, endpoints, or controls as implemented until the corresponding code and tests are complete.
 

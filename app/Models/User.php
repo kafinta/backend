@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class User extends Authenticatable
@@ -52,6 +54,8 @@ class User extends Authenticatable
         'email_verified_at' => 'datetime',
         'provider_token_expires_at' => 'datetime',
         'two_factor_enabled' => 'boolean',
+        'is_active' => 'boolean',
+        'deactivated_at' => 'datetime',
     ];
 
     // Profile functionality has been merged into the User model
@@ -61,9 +65,24 @@ class User extends Authenticatable
         return $this->belongsToMany(Role::class);
     }
 
+    public function directPermissions()
+    {
+        return $this->belongsToMany(Permission::class, 'permission_user')
+            ->withPivot('granted_by')
+            ->withTimestamps();
+    }
+
     public function hasRole($role)
     {
         return $this->roles()->where('slug', $role)->exists();
+    }
+
+    /**
+     * Check if the user is a platform superadmin.
+     */
+    public function isSuperAdmin(): bool
+    {
+        return $this->hasRole('superadmin');
     }
 
     /**
@@ -77,13 +96,97 @@ class User extends Authenticatable
     }
 
     /**
-     * Check if the user is an admin
+     * Check if the user is a business admin or superadmin.
      *
      * @return bool
      */
     public function isAdmin()
     {
-        return $this->hasRole('admin');
+        return $this->roles()->whereIn('slug', ['admin', 'superadmin'])->exists();
+    }
+
+    /**
+     * Check if the user is a staff account.
+     */
+    public function isStaff(): bool
+    {
+        return $this->hasRole('staff');
+    }
+
+    /**
+     * Check if the user holds any privileged role (superadmin, admin, staff).
+     */
+    public function isPrivileged(): bool
+    {
+        return $this->roles()->whereIn('slug', ['superadmin', 'admin', 'staff'])->exists();
+    }
+
+    /**
+     * Check whether the account is currently active.
+     */
+    public function isActive(): bool
+    {
+        return $this->is_active !== false;
+    }
+
+    /**
+     * Return unique sorted permission slugs inherited from roles and assigned directly.
+     *
+     * @return array<int, string>
+     */
+    public function allPermissionSlugs(): array
+    {
+        if ($this->isSuperAdmin()) {
+            return Permission::query()->orderBy('slug')->pluck('slug')->all();
+        }
+
+        $rolePermissions = Permission::query()
+            ->whereHas('roles.users', fn ($q) => $q->where('users.id', $this->id))
+            ->pluck('slug')
+            ->all();
+
+        $directPermissions = $this->directPermissions()->pluck('slug')->all();
+
+        $all = array_values(array_unique(array_merge($rolePermissions, $directPermissions)));
+        sort($all);
+
+        return $all;
+    }
+
+    /**
+     * Check if the user possesses a given permission slug.
+     */
+    public function hasPermission(string $permission): bool
+    {
+        if (!$this->isActive()) {
+            return false;
+        }
+
+        if ($this->isSuperAdmin()) {
+            return true;
+        }
+
+        return in_array($permission, $this->allPermissionSlugs(), true);
+    }
+
+    /**
+     * Revoke all active Sanctum tokens, database sessions, and remember tokens.
+     */
+    public function revokeAllSessions(): void
+    {
+        if (Schema::hasTable('personal_access_tokens')) {
+            DB::table('personal_access_tokens')
+                ->where('tokenable_type', self::class)
+                ->where('tokenable_id', $this->id)
+                ->delete();
+        }
+
+        if (Schema::hasTable('sessions')) {
+            DB::table('sessions')->where('user_id', $this->id)->delete();
+        }
+
+        $this->setRememberToken(Str::random(60));
+        $this->save();
     }
 
     /**

@@ -33,6 +33,11 @@ return new class extends Migration
             $table->text('provider_refresh_token')->nullable();
             $table->timestamp('provider_token_expires_at')->nullable();
 
+            // Account lifecycle / deactivation
+            $table->boolean('is_active')->default(true);
+            $table->timestamp('deactivated_at')->nullable();
+            $table->foreignId('deactivated_by')->nullable()->constrained('users')->nullOnDelete();
+
             $table->rememberToken();
             $table->timestamps();
 

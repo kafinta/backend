@@ -27,6 +27,7 @@ class BackendHardeningTest extends TestCase
         Role::firstOrCreate(['slug' => 'customer'], ['name' => 'Customer']);
         Role::firstOrCreate(['slug' => 'seller'], ['name' => 'Seller']);
         Role::firstOrCreate(['slug' => 'admin'], ['name' => 'Admin']);
+        $this->seed(\Database\Seeders\PermissionSeeder::class);
     }
 
     private function makeUserWithRole(string $roleSlug, ?string $email = null): User

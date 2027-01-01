@@ -27,14 +27,22 @@ class RoleMiddleware
             ], 401);
         }
 
+        if (!$request->user()->isActive()) {
+            return response()->json([
+                'status' => 'fail',
+                'status_code' => 403,
+                'message' => 'Forbidden: This account has been deactivated.'
+            ], 403);
+        }
+
         // Split the roles string by | to handle multiple roles
         $roleArray = explode('|', $roles);
 
-        // Check if the user has any of the required roles
+        // Check if the user has any of the required roles (superadmin satisfies admin checks)
         $hasRole = false;
 
         foreach ($roleArray as $role) {
-            if ($request->user()->hasRole($role)) {
+            if ($request->user()->hasRole($role) || ($role === 'admin' && $request->user()->hasRole('superadmin'))) {
                 $hasRole = true;
                 break;
             }

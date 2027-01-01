@@ -835,7 +835,8 @@ class SellerController extends ImprovedController
     {
         try {
             // Check if user has permission to view this seller
-            if (!auth()->user()->hasRole('admin') && auth()->id() !== $seller->user_id) {
+            $user = auth()->user();
+            if (!$user->hasPermission('kyc.review') && $user->id !== $seller->user_id) {
                 return $this->respondWithError('Unauthorized access', 403);
             }
 
@@ -853,7 +854,8 @@ class SellerController extends ImprovedController
     {
         try {
             // Check if user has permission to download document
-            if (!auth()->user()->hasRole('admin') && auth()->id() !== $seller->user_id) {
+            $user = auth()->user();
+            if (!$user->hasPermission('kyc.review') && $user->id !== $seller->user_id) {
                 return $this->respondWithError('Unauthorized access', 403);
             }
 
