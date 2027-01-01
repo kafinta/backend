@@ -39,8 +39,8 @@ Single source of truth tracking implemented systems, intentionally deferred item
 | Area | Item | Status | Summary |
 |---|---|---|---|
 | **Admin Access** | `superadmin`, `admin`, `staff` RBAC, invitations, mandatory 2FA & audit logs | ✅ Done | Added `permissions`, `permission_role`, `permission_user`, `staff_invitations`, `admin_audit_logs`, `users.is_active` (edited existing migrations), `PermissionMiddleware`, `php artisan admin:bootstrap`, mandatory 2FA for privileged accounts, `/api/admin/staff*`, `/api/admin/permissions`, `/api/auth/invitations/accept`, `/api/admin/audit-logs`, and permission-gated existing admin routes. See [systems/admin.md](systems/admin.md). |
-| **Admin API** | Remaining operations endpoints | ⬜ Open | Add dashboard metrics, global order search/detail (`orders.view`), flagged-review queue (`reviews.moderate`), platform product moderation (`products.moderate`), and dispute resolution (`conflicts.resolve`) endpoints. |
-| **Admin Frontend** | Dedicated admin SPA | ⬜ Open | Build against documented and implemented API contracts (`permissions[]`, `/accept-invite`, 2FA challenge, KYC, refunds, payouts, catalogue, staff management, audit logs). See [systems/admin.md](systems/admin.md). |
+| **Admin API** | Operations queues, disputes & escrow payout automation | ✅ Done | Added `/api/admin/dashboard`, `/api/admin/orders*`, `/api/admin/reviews`, `/api/admin/products*`, `/api/admin/disputes*`, buyer `confirm-delivery` & `dispute`, `pending` escrow holds (`CHECKOUT_ESCROW_HOLD_HOURS`), scheduled `payouts:release-escrow`, and optional `PAYSTACK_AUTO_PAYOUTS` transfer dispatch. See [systems/admin.md](systems/admin.md). |
+| **Admin Frontend** | Dedicated admin SPA | ⬜ Open | Build against documented and implemented API contracts (`permissions[]`, `/accept-invite`, 2FA challenge, dashboard, KYC, refunds, payouts, disputes, catalogue, reviews, products, staff management, audit logs). See [systems/admin.md](systems/admin.md). |
 
 The detailed plan is a working checklist. Do not treat proposed roles, permissions, endpoints, or controls as implemented until the corresponding code and tests are complete.
 

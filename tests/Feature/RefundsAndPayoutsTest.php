@@ -117,6 +117,19 @@ class RefundsAndPayoutsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.total_gross', 10000)
             ->assertJsonPath('data.total_fees', 1000)
+            ->assertJsonPath('data.pending', 9000)
+            ->assertJsonPath('data.available', 0);
+
+        // Buyer confirms delivery -> escrow releases immediately to available
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson("/api/orders/{$order->order_number}/confirm-delivery")
+            ->assertOk()
+            ->assertJsonPath('data.earnings_released', 1);
+
+        $this->actingAs($sellerUser, 'sanctum')
+            ->getJson('/api/seller/earnings/summary')
+            ->assertOk()
+            ->assertJsonPath('data.pending', 0)
             ->assertJsonPath('data.available', 9000);
 
         $payoutRes = $this->actingAs($sellerUser, 'sanctum')

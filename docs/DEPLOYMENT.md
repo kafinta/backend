@@ -54,7 +54,9 @@ PAYSTACK_CALLBACK_URL="${APP_URL}/api/payments/paystack/callback"
 CHECKOUT_DEFAULT_SHIPPING_METHOD=standard
 CHECKOUT_UNPAID_ORDER_EXPIRY_MINUTES=30
 CHECKOUT_REFUND_WINDOW_HOURS=24
+CHECKOUT_ESCROW_HOLD_HOURS=48
 CHECKOUT_PLATFORM_FEE_RATE=0.10
+PAYSTACK_AUTO_PAYOUTS=false
 ```
 - Set Paystack webhook URL in the Paystack Dashboard to: `https://your-api-host/api/payments/paystack/webhook`.
 
@@ -120,6 +122,7 @@ Starts three processes inside the Render web container:
 ### Required Scheduler (`app/Console/Kernel.php`)
 `Kernel::schedule()` defines:
 - `orders:expire-unpaid` — `everyFiveMinutes()` (cancels expired `pending` unpaid orders and restores stock)
+- `payouts:release-escrow` — `everyFifteenMinutes()` (releases mature undisputed seller escrow earnings)
 - `tokens:prune` — `daily()`
 - `cart:clean-expired` — `daily()`
 

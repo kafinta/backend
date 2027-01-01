@@ -219,6 +219,52 @@ class PaystackPaymentService
         ];
     }
 
+    /**
+     * Create a Paystack Transfer Recipient for a seller's NGN bank account.
+     */
+    public function createTransferRecipient(string $name, string $accountNumber, string $bankCode, string $currency = 'NGN'): array
+    {
+        $this->ensureConfigured();
+
+        $response = $this->client()->post('/transferrecipient', [
+            'type' => 'nuban',
+            'name' => $name,
+            'account_number' => trim($accountNumber),
+            'bank_code' => trim($bankCode),
+            'currency' => strtoupper($currency),
+        ]);
+
+        if (!$response->successful() || !$response->json('status')) {
+            throw new RuntimeException('Paystack recipient creation failed: ' . $this->gatewayMessage($response));
+        }
+
+        return $response->json('data', []);
+    }
+
+    /**
+     * Initiate a Paystack bank transfer payout.
+     */
+    public function initiateTransfer(string $recipientCode, int $amountMinor, string $reference, ?string $reason = null): array
+    {
+        $this->ensureConfigured();
+
+        $payload = array_filter([
+            'source' => 'balance',
+            'amount' => $amountMinor,
+            'recipient' => $recipientCode,
+            'reference' => $reference,
+            'reason' => $reason ?: 'Kafinta seller payout',
+        ], fn ($value) => $value !== null && $value !== '');
+
+        $response = $this->client()->post('/transfer', $payload);
+
+        if (!$response->successful() || !$response->json('status')) {
+            throw new RuntimeException('Paystack transfer failed: ' . $this->gatewayMessage($response));
+        }
+
+        return $response->json('data', []);
+    }
+
     protected function client(): PendingRequest
     {
         return Http::baseUrl(rtrim(config('services.paystack.base_url'), '/'))

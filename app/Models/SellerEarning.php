@@ -18,6 +18,7 @@ class SellerEarning extends Model
         'net_amount',
         'status',
         'available_at',
+        'released_at',
         'payout_id',
     ];
 
@@ -26,6 +27,7 @@ class SellerEarning extends Model
         'platform_fee' => 'decimal:2',
         'net_amount' => 'decimal:2',
         'available_at' => 'datetime',
+        'released_at' => 'datetime',
     ];
 
     public function seller(): BelongsTo

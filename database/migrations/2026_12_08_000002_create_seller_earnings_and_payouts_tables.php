@@ -22,6 +22,8 @@ return new class extends Migration
             $table->string('account_name')->nullable();
             $table->enum('status', ['pending', 'processing', 'completed', 'failed'])->default('pending');
             $table->string('reference')->unique();
+            $table->string('paystack_recipient_code')->nullable();
+            $table->string('paystack_transfer_code')->nullable();
             $table->text('failure_reason')->nullable();
             $table->timestamp('processed_at')->nullable();
             $table->timestamps();
@@ -36,8 +38,9 @@ return new class extends Migration
             $table->decimal('gross_amount', 10, 2);
             $table->decimal('platform_fee', 10, 2)->default(0);
             $table->decimal('net_amount', 10, 2);
-            $table->enum('status', ['pending', 'available', 'paid_out'])->default('available');
+            $table->enum('status', ['pending', 'available', 'paid_out', 'refunded'])->default('pending');
             $table->timestamp('available_at')->nullable();
+            $table->timestamp('released_at')->nullable();
             $table->foreignId('payout_id')->nullable()->constrained('payouts')->nullOnDelete();
             $table->timestamps();
 

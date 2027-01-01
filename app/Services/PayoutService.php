@@ -2,16 +2,23 @@
 
 namespace App\Services;
 
+use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Payout;
 use App\Models\Seller;
 use App\Models\SellerEarning;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 class PayoutService
 {
+    public function __construct(private ?PaystackPaymentService $paystackPaymentService = null)
+    {
+        $this->paystackPaymentService = $paystackPaymentService ?? app(PaystackPaymentService::class);
+    }
+
     public function recordOrderItemEarning(OrderItem $orderItem): ?SellerEarning
     {
         $product = $orderItem->product()->with('user.seller')->first();
@@ -22,9 +29,14 @@ class PayoutService
         }
 
         $feeRate = (float) config('checkout.platform_fee_rate', 0.10);
+        $holdHours = max(0, (int) config('checkout.escrow_hold_hours', 48));
         $gross = round((float) $orderItem->subtotal, 2);
         $fee = round($gross * $feeRate, 2);
         $net = round($gross - $fee, 2);
+
+        $availableAt = now()->addHours($holdHours);
+        $order = $orderItem->order;
+        $canReleaseImmediately = $holdHours === 0 || ($order && $order->buyer_confirmed_at !== null && !$order->hasOpenRefundOrDispute());
 
         return SellerEarning::firstOrCreate(
             ['order_item_id' => $orderItem->id],
@@ -33,10 +45,82 @@ class PayoutService
                 'gross_amount' => $gross,
                 'platform_fee' => $fee,
                 'net_amount' => $net,
-                'status' => 'available',
-                'available_at' => now(),
+                'status' => $canReleaseImmediately ? 'available' : 'pending',
+                'available_at' => $canReleaseImmediately ? now() : $availableAt,
+                'released_at' => $canReleaseImmediately ? now() : null,
             ]
         );
+    }
+
+    /**
+     * Release pending escrow earnings for a specific order when no open refund or dispute exists.
+     */
+    public function releaseOrderEarnings(Order $order): int
+    {
+        if ($order->hasOpenRefundOrDispute()) {
+            return 0;
+        }
+
+        $orderItemIds = $order->orderItems()->pluck('id');
+        if ($orderItemIds->isEmpty()) {
+            return 0;
+        }
+
+        return SellerEarning::whereIn('order_item_id', $orderItemIds)
+            ->where('status', 'pending')
+            ->update([
+                'status' => 'available',
+                'available_at' => now(),
+                'released_at' => now(),
+            ]);
+    }
+
+    /**
+     * Mark pending escrow earnings for an order as refunded when a dispute/refund resolves for the buyer.
+     */
+    public function voidOrderEarnings(Order $order): int
+    {
+        $orderItemIds = $order->orderItems()->pluck('id');
+        if ($orderItemIds->isEmpty()) {
+            return 0;
+        }
+
+        return SellerEarning::whereIn('order_item_id', $orderItemIds)
+            ->where('status', 'pending')
+            ->update([
+                'status' => 'refunded',
+            ]);
+    }
+
+    /**
+     * Auto-release mature escrow earnings whose hold window has elapsed with no open refund/dispute.
+     */
+    public function releaseMatureEscrowEarnings(): int
+    {
+        $released = 0;
+
+        SellerEarning::query()
+            ->where('status', 'pending')
+            ->whereNotNull('available_at')
+            ->where('available_at', '<=', now())
+            ->with('orderItem.order')
+            ->orderBy('id')
+            ->chunkById(100, function ($earnings) use (&$released) {
+                foreach ($earnings as $earning) {
+                    $order = $earning->orderItem?->order;
+                    if ($order && $order->hasOpenRefundOrDispute()) {
+                        continue;
+                    }
+
+                    $earning->update([
+                        'status' => 'available',
+                        'released_at' => now(),
+                    ]);
+                    $released++;
+                }
+            });
+
+        return $released;
     }
 
     public function getSellerSummary(Seller $seller): array
@@ -113,7 +197,7 @@ class PayoutService
                 $reference = 'PAY-' . Str::upper(Str::random(12));
             } while (Payout::where('reference', $reference)->exists());
 
-            return Payout::create([
+            $payout = Payout::create([
                 'seller_id' => $lockedSeller->id,
                 'amount' => $amount,
                 'bank_name' => $lockedSeller->bank_name,
@@ -123,7 +207,61 @@ class PayoutService
                 'status' => 'pending',
                 'reference' => $reference,
             ]);
+
+            if (config('checkout.auto_payouts', false)) {
+                return $this->dispatchPaystackTransfer($payout);
+            }
+
+            return $payout;
         });
+    }
+
+    /**
+     * Initiate a Paystack Transfer for a pending payout when automated payouts are enabled.
+     */
+    public function dispatchPaystackTransfer(Payout $payout): Payout
+    {
+        try {
+            $recipientCode = $payout->paystack_recipient_code;
+            if (!$recipientCode) {
+                $recipient = $this->paystackPaymentService->createTransferRecipient(
+                    $payout->account_name ?: ($payout->seller?->business_name ?? 'Kafinta Seller'),
+                    $payout->account_number,
+                    (string) $payout->bank_code
+                );
+                $recipientCode = $recipient['recipient_code'] ?? null;
+            }
+
+            if (!$recipientCode) {
+                throw new InvalidArgumentException('Paystack did not return a transfer recipient code.');
+            }
+
+            $transfer = $this->paystackPaymentService->initiateTransfer(
+                $recipientCode,
+                (int) round(((float) $payout->amount) * 100),
+                $payout->reference,
+                "Kafinta payout {$payout->reference}"
+            );
+
+            $payout->update([
+                'status' => 'processing',
+                'paystack_recipient_code' => $recipientCode,
+                'paystack_transfer_code' => $transfer['transfer_code'] ?? null,
+                'failure_reason' => null,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Automated Paystack transfer failed; queued for manual review', [
+                'payout_id' => $payout->id,
+                'reference' => $payout->reference,
+                'error' => $e->getMessage(),
+            ]);
+
+            $payout->update([
+                'failure_reason' => $e->getMessage(),
+            ]);
+        }
+
+        return $payout->fresh();
     }
 
     public function markProcessing(Payout $payout): Payout

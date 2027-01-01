@@ -33,6 +33,8 @@ return [
     ],
 
     'refund_window_hours' => (int) env('CHECKOUT_REFUND_WINDOW_HOURS', 24),
+    'escrow_hold_hours' => (int) env('CHECKOUT_ESCROW_HOLD_HOURS', 48),
     'platform_fee_rate' => (float) env('CHECKOUT_PLATFORM_FEE_RATE', 0.10),
     'unpaid_order_expiry_minutes' => (int) env('CHECKOUT_UNPAID_ORDER_EXPIRY_MINUTES', 30),
+    'auto_payouts' => (bool) env('PAYSTACK_AUTO_PAYOUTS', false),
 ];

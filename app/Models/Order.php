@@ -37,6 +37,7 @@ class Order extends Model
         'paid_at',
         'shipped_at',
         'delivered_at',
+        'buyer_confirmed_at',
         'cancelled_at',
     ];
 
@@ -53,6 +54,7 @@ class Order extends Model
         'paid_at' => 'datetime',
         'shipped_at' => 'datetime',
         'delivered_at' => 'datetime',
+        'buyer_confirmed_at' => 'datetime',
         'cancelled_at' => 'datetime',
     ];
 
@@ -80,6 +82,21 @@ class Order extends Model
     public function refunds(): HasMany
     {
         return $this->hasMany(Refund::class);
+    }
+
+    public function disputes(): HasMany
+    {
+        return $this->hasMany(Dispute::class);
+    }
+
+    public function hasOpenRefundOrDispute(): bool
+    {
+        $hasPendingRefund = $this->refunds()->where('status', 'pending')->exists();
+        if ($hasPendingRefund) {
+            return true;
+        }
+
+        return $this->disputes()->whereIn('status', ['open', 'under_review'])->exists();
     }
 
     /**

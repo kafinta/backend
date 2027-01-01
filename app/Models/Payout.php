@@ -20,6 +20,8 @@ class Payout extends Model
         'account_name',
         'status',
         'reference',
+        'paystack_recipient_code',
+        'paystack_transfer_code',
         'failure_reason',
         'processed_at',
     ];

@@ -15,6 +15,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('tokens:prune')->daily();
         $schedule->command('cart:clean-expired')->daily();
         $schedule->command('orders:expire-unpaid')->everyFiveMinutes();
+        $schedule->command('payouts:release-escrow')->everyFifteenMinutes();
     }
 
     /**

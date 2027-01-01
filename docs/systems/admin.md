@@ -51,21 +51,24 @@ Frontend checks are UX only. The backend enforces every rule via `auth:sanctum` 
 ### Operations Queues
 | Screen | Endpoints | Permission | Notes |
 |---|---|---|---|
+| **Dashboard** | `GET /api/admin/dashboard` | Any admin permission | Consolidated queue counts, orders, revenue, sellers, customers |
+| **Global Orders** | `GET /api/admin/orders`, `GET /api/admin/orders/{orderNumber}` | `orders.view` | Paginated search (`?search=`, `?status=`, `?paid=`) and full detail with refunds/disputes |
 | **Seller KYC** | `GET /api/admin/kyc/pending`, `GET /api/sellers/{seller}/document?index=0\|1`, `POST /api/admin/kyc/{seller}/approve`, `POST /api/admin/kyc/{seller}/reject` | `kyc.review` | Private `local` disk files; fetch via authenticated download route. See [sellers.md](sellers.md). |
-| **Refunds** | `GET /api/admin/refunds/pending`, `POST /api/admin/refunds/{refund}/approve`, `POST /api/admin/refunds/{refund}/reject` | `refunds.review` | Approval triggers Paystack refund. Rejection requires `reason`. See [orders-payments.md](orders-payments.md). |
-| **Payouts** | `GET /api/admin/payouts/pending`, `POST /api/admin/payouts/{payout}/process`, `POST /api/admin/payouts/{payout}/complete`, `POST /api/admin/payouts/{payout}/fail` | `payouts.manage` | Routine payouts release via escrow after delivery/acceptance; admin handles exceptions/failures. See [sellers.md](sellers.md). |
+| **Products** | `GET /api/admin/products`, `POST /api/admin/products/{product}/moderate` | `products.moderate` | Platform-wide listing (`?status=`, `?search=`, `?is_featured=`) and moderation (`active\|paused\|denied`, `denial_reason`, `is_featured`). See [products.md](products.md). |
+| **Disputes** | `GET /api/admin/disputes`, `POST /api/admin/disputes/{dispute}/resolve` | `conflicts.resolve` | Buyer/seller conflict queue; resolve via `resolved_release`, `resolved_refund`, or `closed` (`resolution_note` required). |
+| **Refunds** | `GET /api/admin/refunds/pending`, `POST /api/admin/refunds/{refund}/approve`, `POST /api/admin/refunds/{refund}/reject` | `refunds.review` | Approval triggers Paystack refund and voids pending escrow earnings. Rejection requires `reason`. See [orders-payments.md](orders-payments.md). |
+| **Payouts** | `GET /api/admin/payouts/pending`, `POST /api/admin/payouts/{payout}/process`, `POST /api/admin/payouts/{payout}/complete`, `POST /api/admin/payouts/{payout}/fail` | `payouts.manage` | Escrow holds earnings post-delivery; optional Paystack Transfer automation via `PAYSTACK_AUTO_PAYOUTS=true`. See [sellers.md](sellers.md). |
 | **Catalogue** | `POST/PUT/PATCH/DELETE` on `categories`, `locations`, `subcategories`, `attributes`, `attributes.values`, and `POST /api/attributes/subcategory/{id}/attach` | `catalogue.manage` | Reads remain public. See [catalogue.md](catalogue.md). |
-| **Reviews** | `POST /api/admin/reviews/{id}/moderate` | `reviews.moderate` | Sets review `status` to `active`, `flagged`, or `removed`. See [reviews.md](reviews.md). |
+| **Reviews** | `GET /api/admin/reviews`, `POST /api/admin/reviews/{id}/moderate` | `reviews.moderate` | Paginated queue (`?flagged_only=1`, `?status=`) and moderation (`active\|flagged\|removed`). See [reviews.md](reviews.md). |
 
 ---
 
-## Remaining API Modules (Not Yet Built)
-- Dashboard metrics / consolidated operations summary.
-- Global order search/detail endpoint (`orders.view`).
-- Flagged-review listing/moderation queue endpoint (`reviews.moderate`).
-- Platform-wide product listing/moderation endpoint (`products.moderate`).
-- Buyer/seller conflict/dispute resolution endpoints (`conflicts.resolve`).
-- Automated post-delivery escrow release command & Paystack Transfer automation (currently payouts are requested and managed via admin exception queue).
+## Escrow & Automated Payouts
+- **Hold on delivery:** `PayoutService::recordOrderItemEarning()` records `SellerEarning` as `pending` with `available_at = now()->addHours(CHECKOUT_ESCROW_HOLD_HOURS)` (default `48` hours).
+- **Early release:** Buyers can call `POST /api/orders/{orderNumber}/confirm-delivery` to accept an order and release held earnings immediately when no refund/dispute is open.
+- **Dispute/refund hold:** Buyers can call `POST /api/orders/{orderNumber}/dispute` (`{ reason }`); open disputes and pending refunds block both early and scheduled escrow release.
+- **Scheduled auto-release:** `php artisan payouts:release-escrow` runs `everyFifteenMinutes()` in `app/Console/Kernel.php` and moves mature, undisputed `pending` earnings to `available`.
+- **Optional Paystack Transfers:** Setting `PAYSTACK_AUTO_PAYOUTS=true` automatically creates a transfer recipient and initiates a Paystack Transfer on `POST /api/seller/payouts`, moving payouts to `processing` (or storing `failure_reason` for manual review on error).
 
 ---
 

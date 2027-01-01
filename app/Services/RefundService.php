@@ -127,6 +127,8 @@ class RefundService
                 'processed_at' => now(),
             ]);
 
+            app(PayoutService::class)->voidOrderEarnings($lockedOrder);
+
             return $lockedRefund->fresh(['order', 'user']);
         });
     }

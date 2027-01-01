@@ -24,6 +24,7 @@ use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\RefundController;
 use App\Http\Controllers\PayoutController;
 use App\Http\Controllers\AdminStaffController;
+use App\Http\Controllers\AdminOperationsController;
 
 
 
@@ -380,6 +381,18 @@ Route::middleware(['auth:sanctum,web'])->group(function () {
             ->where('orderNumber', 'ORD[A-Z0-9]{14}')
             ->middleware('throttle:5,1')
             ->name('orders.refund');
+
+        // Confirm delivery / accept order (releases escrow earnings early)
+        Route::post('/{orderNumber}/confirm-delivery', [OrderController::class, 'confirmDelivery'])
+            ->where('orderNumber', 'ORD[A-Z0-9]{14}')
+            ->middleware('throttle:10,1')
+            ->name('orders.confirm-delivery');
+
+        // Open a dispute / conflict on a paid order (holds escrow release)
+        Route::post('/{orderNumber}/dispute', [OrderController::class, 'openDispute'])
+            ->where('orderNumber', 'ORD[A-Z0-9]{14}')
+            ->middleware('throttle:5,1')
+            ->name('orders.dispute');
     });
 });
 
@@ -461,6 +474,37 @@ Route::middleware(['auth:sanctum'])->group(function () {
         ->middleware('permission:audit.view')
         ->name('admin.audit-logs.index');
 
+    // Dashboard metrics (any privileged permission)
+    Route::get('/admin/dashboard', [AdminOperationsController::class, 'dashboard'])
+        ->middleware('permission:users.manage|catalogue.manage|products.moderate|orders.view|kyc.review|refunds.review|payouts.manage|reviews.moderate|conflicts.resolve|audit.view')
+        ->name('admin.dashboard');
+
+    // Global orders
+    Route::prefix('admin/orders')->middleware('permission:orders.view')->group(function () {
+        Route::get('/', [AdminOperationsController::class, 'orders'])->name('admin.orders.index');
+        Route::get('/{orderNumber}', [AdminOperationsController::class, 'showOrder'])
+            ->where('orderNumber', 'ORD[A-Z0-9]{14}')
+            ->name('admin.orders.show');
+    });
+
+    // Platform products moderation
+    Route::prefix('admin/products')->middleware('permission:products.moderate')->group(function () {
+        Route::get('/', [AdminOperationsController::class, 'products'])->name('admin.products.index');
+        Route::post('/{product}/moderate', [AdminOperationsController::class, 'moderateProduct'])->name('admin.products.moderate');
+    });
+
+    // Disputes / conflicts resolution
+    Route::prefix('admin/disputes')->middleware('permission:conflicts.resolve')->group(function () {
+        Route::get('/', [AdminOperationsController::class, 'disputes'])->name('admin.disputes.index');
+        Route::post('/{dispute}/resolve', [AdminOperationsController::class, 'resolveDispute'])->name('admin.disputes.resolve');
+    });
+
+    // Review listing & moderation
+    Route::prefix('admin/reviews')->middleware('permission:reviews.moderate')->group(function () {
+        Route::get('/', [AdminOperationsController::class, 'reviews'])->name('admin.reviews.index');
+        Route::post('/{id}/moderate', [\App\Http\Controllers\ReviewController::class, 'moderate'])->name('admin.reviews.moderate');
+    });
+
     // KYC review
     Route::prefix('admin/kyc')->middleware('permission:kyc.review')->group(function () {
         Route::get('/pending', [SellerController::class, 'kycPending'])->name('admin.kyc.pending');
@@ -482,11 +526,6 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::post('/{payout}/complete', [PayoutController::class, 'complete'])->name('admin.payouts.complete');
         Route::post('/{payout}/fail', [PayoutController::class, 'fail'])->name('admin.payouts.fail');
     });
-
-    // Review moderation
-    Route::post('/admin/reviews/{id}/moderate', [\App\Http\Controllers\ReviewController::class, 'moderate'])
-        ->middleware('permission:reviews.moderate')
-        ->name('admin.reviews.moderate');
 });
 
 // ===== CONVENIENCE BROWSE ROUTES =====

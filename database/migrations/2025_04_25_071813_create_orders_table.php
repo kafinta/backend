@@ -36,6 +36,7 @@ return new class extends Migration
             $table->timestamp('paid_at')->nullable();
             $table->timestamp('shipped_at')->nullable();
             $table->timestamp('delivered_at')->nullable();
+            $table->timestamp('buyer_confirmed_at')->nullable();
             $table->timestamp('cancelled_at')->nullable();
             $table->timestamps();
         });

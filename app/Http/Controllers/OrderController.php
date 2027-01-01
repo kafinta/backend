@@ -4,10 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\ImprovedController;
 use App\Http\Resources\OrderResource;
+use App\Models\Dispute;
 use App\Models\Order;
 use App\Services\OrderService;
+use App\Services\PayoutService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 class OrderController extends ImprovedController
@@ -124,5 +127,98 @@ class OrderController extends ImprovedController
         }
     }
 
+    /**
+     * Buyer confirms delivery / accepts order, immediately releasing escrow earnings
+     * if no open refund or dispute exists.
+     * POST /api/orders/{orderNumber}/confirm-delivery
+     */
+    public function confirmDelivery(string $orderNumber, PayoutService $payoutService)
+    {
+        try {
+            $order = $this->orderService->getUserOrderByNumber($orderNumber, Auth::id());
 
+            if (!$order->isPaid()) {
+                return $this->respondWithError('Only paid orders can be confirmed.', 422);
+            }
+
+            if (!in_array($order->status, ['shipped', 'delivered'], true)) {
+                return $this->respondWithError('Only shipped or delivered orders can be confirmed.', 422);
+            }
+
+            if ($order->hasOpenRefundOrDispute()) {
+                return $this->respondWithError('Cannot confirm delivery while a refund or dispute is open.', 422);
+            }
+
+            $order->forceFill([
+                'status' => 'delivered',
+                'delivered_at' => $order->delivered_at ?: now(),
+                'buyer_confirmed_at' => $order->buyer_confirmed_at ?: now(),
+            ])->save();
+
+            foreach ($order->orderItems as $item) {
+                if ($item->status !== 'cancelled') {
+                    if ($item->status !== 'delivered') {
+                        $item->update(['status' => 'delivered']);
+                    }
+                    $payoutService->recordOrderItemEarning($item);
+                }
+            }
+
+            $released = $payoutService->releaseOrderEarnings($order);
+
+            return $this->respondWithSuccess('Delivery confirmed successfully', 200, [
+                'order' => new OrderResource($order->fresh(['orderItems.product', 'orderItems.variant', 'payment'])),
+                'buyer_confirmed_at' => $order->buyer_confirmed_at,
+                'earnings_released' => $released,
+            ]);
+        } catch (ModelNotFoundException $e) {
+            return $this->respondWithError('Order not found', 404);
+        } catch (\Throwable $e) {
+            return $this->respondWithError('Error confirming delivery: ' . $e->getMessage(), 500);
+        }
+    }
+
+    /**
+     * Buyer opens a dispute/conflict on a paid order (holds escrow release).
+     * POST /api/orders/{orderNumber}/dispute
+     */
+    public function openDispute(Request $request, string $orderNumber)
+    {
+        $validator = Validator::make($request->all(), [
+            'reason' => 'required|string|max:1000',
+        ]);
+
+        if ($validator->fails()) {
+            return $this->respondWithValidationError($validator->errors(), 422);
+        }
+
+        try {
+            $order = $this->orderService->getUserOrderByNumber($orderNumber, Auth::id());
+
+            if (!$order->isPaid()) {
+                return $this->respondWithError('Disputes can only be opened on paid orders.', 422);
+            }
+
+            if ($order->disputes()->whereIn('status', ['open', 'under_review'])->exists()) {
+                return $this->respondWithError('An open dispute already exists for this order.', 409);
+            }
+
+            $firstItem = $order->orderItems()->with('product.user.seller')->first();
+            $sellerId = $firstItem?->product?->user?->seller?->id;
+
+            $dispute = Dispute::create([
+                'order_id' => $order->id,
+                'user_id' => Auth::id(),
+                'seller_id' => $sellerId,
+                'reason' => $request->input('reason'),
+                'status' => 'open',
+            ]);
+
+            return $this->respondWithSuccess('Dispute opened successfully', 201, $dispute);
+        } catch (ModelNotFoundException $e) {
+            return $this->respondWithError('Order not found', 404);
+        } catch (\Throwable $e) {
+            return $this->respondWithError('Error opening dispute: ' . $e->getMessage(), 500);
+        }
+    }
 }
