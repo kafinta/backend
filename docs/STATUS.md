@@ -34,7 +34,19 @@ Single source of truth tracking implemented systems, intentionally deferred item
 
 ---
 
-## 2. Production Rollout Checklist (Render + Vercel)
+## 2. Admin Access & Frontend Implementation Track
+
+| Area | Item | Status | Summary |
+|---|---|---|---|
+| **Admin Access** | Individual accounts and permission-based staff access | ⬜ Open | Current `customer` / `seller` / `admin` roles have no hierarchy or permission catalog. Plan individual accounts, a protected platform-owner `superadmin`, client business admin, least-privilege staff roles, invitations, deactivation/session revocation, strong authentication, and audit history. See [systems/admin.md](systems/admin.md). |
+| **Admin API** | Staff management and remaining operations endpoints | ⬜ Open | Add protected APIs for privileged account lifecycle and any approved dashboard, global order, review queue, and platform product workflows before exposing those screens. |
+| **Admin Frontend** | Dedicated admin SPA | ⬜ Open | Build against documented and implemented API contracts; start with KYC, refunds, payouts, and catalogue workflows. See [systems/admin.md](systems/admin.md). |
+
+The detailed plan is a working checklist. Do not treat proposed roles, permissions, endpoints, or controls as implemented until the corresponding code and tests are complete.
+
+---
+
+## 3. Production Rollout Checklist (Render + Vercel)
 
 - [ ] **Push `production`** to `origin/production` (verify GitHub Actions PHPUnit CI passes).
 - [ ] **Set Render environment variables:**
@@ -56,7 +68,7 @@ Single source of truth tracking implemented systems, intentionally deferred item
 
 ---
 
-## 3. Optional Post-MVP Enhancements
+## 4. Optional Post-MVP Enhancements
 
 | Item | Priority | Notes |
 |---|---|---|
